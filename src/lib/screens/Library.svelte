@@ -2,7 +2,7 @@
   // "Study": the owner's topics, notes and highlights, and the study Bible's topical index, under a segmented
   // control. "+" makes a new topic or a new note on its own, depending on the tab.
   import { onMount } from 'svelte'
-  import { Plus, Search as SearchIcon, X } from '@lucide/svelte'
+  import { Plus, Search as SearchIcon, X, ChevronRight } from '@lucide/svelte'
   import Page from '../ui/Page.svelte'
   import Segmented from '../ui/Segmented.svelte'
   import NoteEditor from '../ui/NoteEditor.svelte'
@@ -98,6 +98,7 @@
               {#if t.description}<span class="desc">{t.description}</span>{/if}
             </span>
             <span class="count">{t.passageCount}</span>
+            <ChevronRight size={18} strokeWidth={2.4} class="chev" />
           </button>
         {/each}
       </div>

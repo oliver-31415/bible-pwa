@@ -218,6 +218,6 @@
     font: 600 19px/24px var(--font-ui);
     color: var(--label);
   }
-  :global([data-theme='light']:not([data-paper])) .tile { background: #fff; box-shadow: 0 0.5px 0 var(--separator); }
+  :global([data-theme='light']) .tile { background: var(--cell); box-shadow: 0 0.5px 0 var(--separator); }
   .tile.current { background: color-mix(in srgb, var(--tint) 24%, transparent); color: var(--tint); }
 </style>

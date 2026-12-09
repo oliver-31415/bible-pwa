@@ -2,14 +2,14 @@
   // A pushed screen in the iOS manner: a translucent navigation bar with a "‹ Back" button, a large title at the top
   // of the content that hands over to the bar's small title as it scrolls away, and the bar's hairline appearing only
   // once content is underneath it.
-  import type { Snippet } from 'svelte'
+  import { untrack, type Snippet } from 'svelte'
   import { ChevronLeft } from '@lucide/svelte'
   import { nav } from '../nav.svelte'
 
   let {
     title,
     subtitle,
-    back = 'Back',
+    back,
     actions,
     below,
     children,
@@ -30,6 +30,13 @@
 
   let scrolled = $state(0)
   let belowHeight = $state(0)
+  // This screen's place in the stack, fixed when it's pushed; its title becomes the next screen's Back label.
+  const depth = nav.stack.length - 1
+  $effect(() => {
+    const label = title.length > 14 ? 'Back' : title
+    untrack(() => (nav.titles[depth] = label))
+  })
+  const backLabel = $derived(back ?? nav.backTitle(depth))
 </script>
 
 <div class="page" class:grouped>
@@ -37,7 +44,7 @@
     <div class="row">
       <button class="back pressable" onclick={() => nav.pop()}>
         <ChevronLeft size={30} strokeWidth={2.2} />
-        <span>{back}</span>
+        <span>{backLabel}</span>
       </button>
       <div class="small" class:visible={scrolled > 38 || !!below}>{title}</div>
       <div class="actions">{@render actions?.()}</div>

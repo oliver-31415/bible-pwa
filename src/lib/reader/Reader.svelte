@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   // The reading screen: a translucent bar (Romans 8 ⌄ · NIV ⌄ · search · notes · more), chapters that swipe
   // sideways like pages, and a floating capsule at the bottom that becomes the selection toolbar while verses are
   // selected. Everything else opens as a sheet or a pushed screen.
@@ -23,6 +24,11 @@
   const chapters = $derived(reader.chapters)
   const index = $derived(Math.max(0, chapters.findIndex((c) => c.book === reader.current.book && c.chapter === reader.current.chapter)))
   const current = $derived(chapters[index] ?? reader.current)
+  // Screens pushed from the reader say "‹ Romans 8".
+  $effect(() => {
+    const label = shortLabel(current.book, current.chapter)
+    untrack(() => (nav.titles[0] = label))
+  })
 
   // When a jump goes to another chapter, move there; the chapter view then scrolls to the verse.
   $effect(() => {
@@ -141,10 +147,19 @@
     const verses = (await db.chapter(t.id, current.book, current.chapter)).filter((v) => selection.has(v.verse))
     return shareText(current.book, current.chapter, verses, t.abbreviation)
   }
+  // The clipboard write starts inside the tap, with the text to follow: iOS refuses a write made after awaiting the
+  // database, because the tap no longer counts.
   async function copy() {
-    await navigator.clipboard.writeText(await selectedText())
-    selection = new Set()
-    nav.say('Copied')
+    const text = selectedText()
+    try {
+      if (typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })])
+      } else await navigator.clipboard.writeText(await text)
+      selection = new Set()
+      nav.say('Copied')
+    } catch {
+      nav.say('Couldn’t copy')
+    }
   }
   async function share() {
     const text = await selectedText()
@@ -188,7 +203,8 @@
 
 <div class="reader" bind:clientWidth={width}>
   <div class="strip" class:animating style:transform="translateX({dx}px)" onpointerdown={down}>
-    {#each pages as p (p.ref!.book * 1000 + p.ref!.chapter)}
+    <!-- Keyed by translation too, so switching Bible reloads the chapter in the new one. -->
+    {#each pages as p (`${t?.id}:${p.ref!.book}:${p.ref!.chapter}`)}
       <div class="page" data-current={p.o === 0} style:transform="translateX({p.o * 100}%)">
         {#if t}
           <ChapterView

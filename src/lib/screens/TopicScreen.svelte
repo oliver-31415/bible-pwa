@@ -49,16 +49,18 @@
     const t = reader.translation
     let text = tag?.name ?? ''
     if (tag?.description.trim()) text += `\n${tag.description}`
-    for (const { passage: r } of sorted) {
+    // Fetched together, so the share sheet opens while the tap still counts.
+    const texts = await Promise.all(sorted.map(({ passage: r }) => (t && r.book ? db.range(t.id, r.book, r.chapter, r.verseStart, r.verseEnd) : Promise.resolve([]))))
+    sorted.forEach(({ passage: r }, i) => {
       if (r.book === 0) {
         text += `\n\n${r.note}`
-        continue
+        return
       }
-      const verses = t ? await db.range(t.id, r.book, r.chapter, r.verseStart, r.verseEnd) : []
+      const verses = texts[i]
       text += `\n\n${reference(r.book, r.chapter, r.verseStart, r.verseEnd)}${t ? ` (${t.abbreviation})` : ''}\n`
       text += verses.map((v) => (verses.length > 1 ? `${v.verse} ${v.text}` : v.text)).join(' ').replace(/\n/g, ' ')
       if (r.note.trim()) text += `\nNote: ${r.note}`
-    }
+    })
     try {
       await navigator.share({ title: tag?.name, text: text.trim() })
     } catch {

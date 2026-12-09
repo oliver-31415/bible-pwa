@@ -75,11 +75,12 @@ class Importer {
     if (this.state.stage === 'running') return
     const set = (step: string, progress: number) => (this.state = { stage: 'running', abbreviation, step, progress })
     set('Reading', 0)
+    let id: number | null = null
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
-      const parsed = await parse(bytes, (p) => set('Reading', p * 0.6))
+      const parsed = await parse(bytes, (p) => set('Reading', p * 0.6), file.name)
       if (parsed.verses.length === 0) throw new BibleFormatError('No verses found in that file.')
-      const id = await db.beginImport(abbreviation, name)
+      id = await db.beginImport(abbreviation, name)
       await store(id, parsed, (p) => set('Saving', 0.6 + p * 0.3))
       await stitchMaps(id, bytes, parsed, (p) => set('Drawing maps', 0.9 + p * 0.1))
       set('Building search', 1)
@@ -87,6 +88,8 @@ class Importer {
       this.state = { stage: 'done', abbreviation }
     } catch (e) {
       console.error(e)
+      // Nothing half-imported stays behind to block trying again under the same name.
+      if (id != null) await db.deleteTranslation(id).catch(() => {})
       this.state = {
         stage: 'failed',
         message: e instanceof BibleFormatError ? e.message : `Import failed: ${(e as Error)?.message ?? e}`,
@@ -101,7 +104,9 @@ class Importer {
 
 export const importer = new Importer()
 
-async function parse(bytes: Uint8Array, onProgress: (p: number) => void): Promise<ParsedBible> {
+async function parse(bytes: Uint8Array, onProgress: (p: number) => void, fileName = ''): Promise<ParsedBible> {
+  // A re-packed EPUB may not start with its "mimetype" entry; its name still says what it is.
+  if (fileName.toLowerCase().endsWith('.epub')) return parseEpub(bytes, { parseHtml, onProgress })
   switch (sniff(bytes)) {
     case 'epub':
       return parseEpub(bytes, { parseHtml, onProgress })
@@ -147,6 +152,8 @@ async function stitchMaps(id: number, bytes: Uint8Array, b: ParsedBible, onProgr
       else await db.saveMapImage(id, m.anchor, 'image/jpeg', parts[0]!)
     }
     onProgress((i + 1) / maps.length)
+    // A breath between maps, so the progress bar moves and the screen stays responsive.
+    await new Promise((r) => setTimeout(r, 0))
   }
 }
 
@@ -167,6 +174,15 @@ function gray(img: ImageBitmap): Gray {
 /** Draws the overview, then the quarters that fit it, at the sharpest quarter's resolution. */
 async function stitch(parts: Uint8Array[]) {
   const images = await Promise.all(parts.map(bitmap))
+  try {
+    return await draw(images)
+  } finally {
+    // Decoded maps are large; free them now rather than waiting on the collector, or iOS may end the import.
+    images.forEach((i) => i.close())
+  }
+}
+
+async function draw(images: ImageBitmap[]) {
   const [overview, ...tiles] = images
   if (tiles.length !== 4) return null
   const o = gray(overview)
@@ -184,5 +200,6 @@ async function stitch(parts: Uint8Array[]) {
     g.drawImage(tile, p.x * k, p.y * k, p.scaleX * tile.width * k, p.scaleY * tile.height * k)
   }
   const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 })
+  canvas.width = canvas.height = 0
   return { type: 'image/jpeg', data: new Uint8Array(await blob.arrayBuffer()) }
 }

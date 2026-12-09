@@ -164,19 +164,17 @@
     return () => { a(); b() }
   })
 
-  // A new note on verses already inside one passage edits that passage's note instead.
-  const draftRange = $derived.by(() => {
+  // A new note on verses already inside one passage edits that passage's note instead: the exact passage if there is
+  // one, otherwise the only one around them.
+  const matched = $derived.by(() => {
     if (!draft) return null
-    const inside = passages.find((p) => p.passage.verseStart === draft[0] && p.passage.verseEnd === draft[1]) ??
-      (passages.filter((p) => p.passage.verseStart <= draft[0] && p.passage.verseEnd >= draft[1]).length === 1
-        ? passages.find((p) => p.passage.verseStart <= draft[0] && p.passage.verseEnd >= draft[1]) : undefined)
-    return inside ? null : draft
+    const around = passages.filter((p) => p.passage.verseStart <= draft[0] && p.passage.verseEnd >= draft[1])
+    return passages.find((p) => p.passage.verseStart === draft[0] && p.passage.verseEnd === draft[1]) ?? (around.length === 1 ? around[0] : null)
   })
+  const draftRange = $derived(draft && !matched ? draft : null)
   $effect(() => {
-    if (!draft) return
-    const inside = passages.find((p) => p.passage.verseStart <= draft[0] && p.passage.verseEnd >= draft[1])
-    if (inside && !draftRange) {
-      editingId = inside.passage.id
+    if (draft && matched) {
+      editingId = matched.passage.id
       ondraftdone()
     }
   })
@@ -293,8 +291,8 @@
       if (!el) return
       const box = scroller.getBoundingClientRect()
       const r = el.getBoundingClientRect()
-      // The study sheet's top edge rests about 30% down the screen; the verse must end above it.
-      const limit = box.top + box.height * 0.3
+      // The study sheet takes 64% of the screen; the verse must end above its top edge (36% down, less its grabber).
+      const limit = box.top + box.height * 0.33
       if (r.top < box.top + topInset() || r.bottom > limit) scrollToVerse(v, true, 8)
     })
   })
@@ -368,7 +366,7 @@
         >
           {#each splitVerse(row.verse, row.inner, s.footnoteMarkers ? footnotes.get(v) ?? [] : []) as piece, k}
             {#if k > 0}<h3 class="heading inner">{row.inner[k - 1].text}</h3>{/if}
-            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{bit.text}{/if}{/each}</p>
+            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{bit.text}{/if}{/each}</p>
           {/each}
         </div>
       </div>

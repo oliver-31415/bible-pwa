@@ -91,9 +91,10 @@
 <style>
   .editor { display: flex; flex-direction: column; gap: 6px; }
   .field { position: relative; border-radius: 12px; background: var(--fill-3); }
+  /* 16 px at least: iOS zooms the page into any field set smaller when it's focused. */
   .mirror, textarea {
-    font: var(--t-subhead);
-    line-height: 21px;
+    font: 400 16px/21px var(--font-ui);
+    margin: 0;
     padding: 10px 12px;
     white-space: pre-wrap;
     word-wrap: break-word;

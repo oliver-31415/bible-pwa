@@ -143,7 +143,8 @@ export function applyTheme() {
     root.style.setProperty('--tint', settings.tint(dark))
     root.style.setProperty('--font-reading', settings.readingFamily())
     const bar = getComputedStyle(root).getPropertyValue('--bar-solid').trim()
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bar || (dark ? '#000' : '#fff'))
+    // Once the app's own theme is known it wins over the system's, in both media-specific tags.
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', bar || (dark ? '#000' : '#fff')))
   })
 }
 

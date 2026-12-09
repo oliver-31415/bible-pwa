@@ -10,7 +10,7 @@
   import { reader } from '../reader.svelte'
   import { tagColor } from '../settings.svelte'
   import { getBook, chapterName } from '../data/books'
-  import { createVocabulary, buildQuery, type Vocabulary } from '../data/vocabulary'
+  import { createVocabulary, buildQuery, fold, type Vocabulary } from '../data/vocabulary'
   import { passageLabel, spanLabel } from '../labels'
   import { indexSubject } from '../rich'
   import type { Article, PassageWithTags, StudyNote, Tag, Verse } from '../types'
@@ -55,19 +55,25 @@
       results = { kind: 'idle' }
       return
     }
-    // Debounce typing.
+    // Debounce typing. Each search carries a number; a slower, older one (another source or scope) can't overwrite
+    // a newer result.
+    const mine = ++searchId
+    const show = (r: Results) => {
+      if (mine === searchId) results = r
+    }
     timer = setTimeout(async () => {
-      results = { kind: 'loading' }
-      if (src === 'mine') return void (results = { kind: 'mine', ...(await db.searchMine(q)) })
-      if (src === 'study') return void (results = { kind: 'study', ...(await db.searchStudy(q)) })
+      show({ kind: 'loading' })
+      if (src === 'mine') return show({ kind: 'mine', ...(await db.searchMine(q)) })
+      if (src === 'study') return show({ kind: 'study', ...(await db.searchStudy(q)) })
       const words = await vocabulary()
       const fts = buildQuery(q, (w, prefix) => (words.has(w, prefix) ? [] : words.similar(w, prefix)))
-      if (!fts) return void (results = { kind: 'idle' })
+      if (!fts) return show({ kind: 'idle' })
       const [from, to] = sc === 'old' ? [1, 39] : sc === 'new' ? [40, 66] : sc === 'book' ? [book, book] : [1, 999]
       const hits = await db.search(t.id, fts.match, from, to, 1000).catch(() => [])
-      if (query.trim() === q) results = { kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown }
+      show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown })
     }, 220)
   })
+  let searchId = 0
 
   const terms = $derived(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
 
@@ -76,7 +82,8 @@
     const out: { t: string; b: boolean }[] = []
     let at = 0
     for (const m of text.matchAll(/[\p{L}\p{N}’']+/gu)) {
-      const w = m[0].toLowerCase()
+      // Folded like the index (accents dropped), so an accented word the search matched is bolded too.
+      const w = fold(m[0])
       const hit = words.some((x) => (anywhere ? w.includes(x) : w.startsWith(x)))
       if (m.index! > at) out.push({ t: text.slice(at, m.index), b: false })
       out.push({ t: m[0], b: hit })

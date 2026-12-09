@@ -45,12 +45,14 @@
     return () => ro.disconnect()
   })
 
+  let closeTimer: ReturnType<typeof setTimeout> | undefined
   export function dismiss() {
     if (closing) return
     closing = true
     shown = false
-    setTimeout(onclose, 320)
+    closeTimer = setTimeout(onclose, 320)
   }
+  onMount(() => () => clearTimeout(closeTimer))
 
   // Drag to dismiss. The header takes pointer events (it never scrolls). The content takes touch events, so a pull
   // down from its top can claim the gesture before iOS starts scrolling: once iOS scrolls, it cancels the pointer and
@@ -83,7 +85,7 @@
   }
 
   function down(e: PointerEvent, content: boolean) {
-    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if ((e.pointerType === 'mouse' && e.button !== 0) || ownsDrag(e.target)) return
     if (content && (e.pointerType !== 'mouse' || (scroller?.scrollTop ?? 0) > 0)) return
     begin(e.clientY, e.timeStamp)
   }
@@ -100,12 +102,17 @@
   let touching = false
   let touchStartY = 0
   let atTop = false
+  /** Controls that move with the finger themselves: a slider, a field, a zoomed map. */
+  const ownsDrag = (t: EventTarget | null) => !!(t as Element | null)?.closest?.('input, textarea, [data-no-sheet-drag]')
+
   function touchStart(e: TouchEvent) {
+    if (ownsDrag(e.target)) return
     touching = true
     touchStartY = e.touches[0].clientY
     atTop = (scroller?.scrollTop ?? 0) <= 0
   }
   function touchMove(e: TouchEvent) {
+    if (!touching) return
     const y = e.touches[0].clientY
     if (!dragging) {
       if (!atTop || y - touchStartY < 6 || (scroller?.scrollTop ?? 0) > 0) return
@@ -184,7 +191,6 @@
     box-shadow: 0 -1px 0 var(--separator), var(--shadow);
     transition: transform 0.42s var(--ease-ios);
     will-change: transform;
-    padding-bottom: var(--safe-bottom);
   }
   .sheet.full { height: calc(100% - var(--safe-top) - 12px - var(--kb, 0px)); }
   /* Grouped cells inside a sheet sit a step above it, as UIKit's elevated grouped colours do. */
@@ -199,7 +205,8 @@
     background: var(--label-3);
     margin: 0 auto 6px;
   }
-  .body { flex: 1 1 auto; min-height: 0; overscroll-behavior-y: none; }
+  /* Content scrolls on under the home indicator, inset like a UIScrollView's, not clipped above it. */
+  .body { flex: 1 1 auto; min-height: 0; overscroll-behavior-y: none; padding-bottom: max(0px, calc(var(--safe-bottom) - var(--kb, 0px))); }
   @media (min-width: 700px) {
     .sheet { left: 50%; right: auto; width: 640px; margin-left: -320px; }
   }

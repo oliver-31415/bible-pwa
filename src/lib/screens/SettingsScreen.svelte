@@ -45,22 +45,28 @@
       try {
         await navigator.share({ files: [file], title: name })
         markBackedUp()
-      } catch {
-        // Cancelled.
+        return
+      } catch (e) {
+        // Cancelled: done. Refused (the tap no longer counted): fall through to a download.
+        if ((e as Error).name === 'AbortError') return
       }
-      return
     }
     const a = document.createElement('a')
     a.href = URL.createObjectURL(file)
     a.download = name
     a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
     markBackedUp()
   }
 
   let lastBackup = $state(Number(localStorage.getItem('bible.lastBackup') ?? 0))
   function markBackedUp() {
     lastBackup = Date.now()
-    localStorage.setItem('bible.lastBackup', String(lastBackup))
+    try {
+      localStorage.setItem('bible.lastBackup', String(lastBackup))
+    } catch {
+      // Private browsing.
+    }
   }
   const backedUp = $derived(lastBackup ? `Last backed up ${new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(lastBackup)}. ` : '')
 
@@ -75,6 +81,7 @@
   }
 
   const themes: ThemeMode[] = ['system', 'light', 'dark']
+  const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
 </script>
 
 <Page title="Settings" grouped>
@@ -122,7 +129,10 @@
     <Row title="Reading" subtitle="Size, font, spacing and what shows on the page" chevron onclick={() => nav.open({ kind: 'reading' })} />
   </Group>
 
-  <p class="about">Your Bibles and notes stay on this device. To keep the app, use Share › Add to Home Screen in Safari.</p>
+  <p class="about">
+    {#if installed}Your Bibles and notes stay on this device.
+    {:else}Your Bibles and notes stay on this device. In a Safari tab they can be cleared after a week unused; use Share › Add to Home Screen to keep the app.{/if}
+  </p>
 </Page>
 
 <style>

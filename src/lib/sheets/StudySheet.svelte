@@ -177,7 +177,7 @@
   full={anchor != null}
   keepHeight={anchor == null}
   dim={anchor != null || !ref}
-  maxHeight={anchor == null && ref ? '64%' : undefined}
+  maxHeight={anchor == null && ref && innerHeight > innerWidth ? '64%' : undefined}
 >
   {#snippet header()}
     <div class="head">
@@ -240,7 +240,7 @@
                 {@const v = verseLink(p.href)!}
                 <div class="peek">
                   <p class="reading">{p.text ?? ''}</p>
-                  <button class="pressable tint" onclick={() => onLink(p.href)}>Open {getBook(v.book).name.replace(/^Psalms$/, 'Psalm')} {v.chapter}:{v.verse}</button>
+                  <button class="pressable tint" onclick={() => onLink(p.href)}>Open {reference(v.book, v.chapter, v.verse, v.verse)}</button>
                 </div>
               {/each}
             {/if}

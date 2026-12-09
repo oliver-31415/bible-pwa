@@ -47,6 +47,14 @@ class Nav {
   /** The verse the open study sheet has stepped to with its arrows; the reader keeps it selected and in view. */
   studyVerse = $state<number | null>(null)
 
+  /** The title a screen shows, which the next screen's Back button repeats, as UINavigationController does. */
+  titles = $state<Record<number, string>>({})
+
+  /** The previous screen's title for screen `depth`'s Back button. */
+  backTitle(depth: number) {
+    return this.titles[depth - 1] ?? 'Back'
+  }
+
   get top() {
     return this.stack[this.stack.length - 1]
   }

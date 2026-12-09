@@ -73,9 +73,13 @@
   function move(e: PointerEvent) {
     if (!start) return
     const dx = e.clientX - start.x
-    if (swipe == null && Math.abs(e.clientY - start.y) > Math.abs(dx)) {
-      start = null
-      return
+    if (swipe == null) {
+      // A dead zone first, so a slightly angled scroll near the edge doesn't nudge the screen sideways.
+      if (Math.abs(dx) < 8 && Math.abs(e.clientY - start.y) < 8) return
+      if (Math.abs(e.clientY - start.y) > Math.abs(dx)) {
+        start = null
+        return
+      }
     }
     swipe = Math.max(0, dx)
   }
@@ -110,7 +114,9 @@
   }
 
   const screens = $derived(nav.stack.slice(1))
-  const hasBibles = $derived(reader.translations == null || reader.translations.length > 0)
+  // Unknown until the database answers: show neither the reader nor Welcome, just the page colour.
+  const loading = $derived(reader.translations == null)
+  const hasBibles = $derived((reader.translations?.length ?? 0) > 0)
 
   function offset(i: number) {
     // The top screen follows the finger; the one beneath slides in from a third of the way left.
@@ -132,7 +138,8 @@
 
 <div class="app" bind:clientWidth={width}>
   <div class="layer base" class:settling class:dragging={swipe != null && !settling} style:transform="translateX({readerShift}%)">
-    {#if hasBibles}
+    {#if loading}
+    {:else if hasBibles}
       <Reader {reveal} bind:draft bind:selection />
     {:else}
       <Welcome />

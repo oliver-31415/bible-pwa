@@ -43,7 +43,7 @@
       <div class="label"><span>Size · {Math.round(s.textScale * 100)}%</span>{#if s.textScale !== 1}<button class="pressable tint" onclick={() => set({ textScale: 1 })}>Reset</button>{/if}</div>
       <div class="slider">
         <span class="a small">A</span>
-        <input type="range" min="0.8" max="1.6" step="0.05" value={s.textScale} oninput={(e) => set({ textScale: Number((e.currentTarget as HTMLInputElement).value) })} />
+        <input type="range" min="0.8" max="1.6" step="0.05" value={s.textScale} style:--value="{((s.textScale - 0.8) / 0.8) * 100}%" oninput={(e) => set({ textScale: Number((e.currentTarget as HTMLInputElement).value) })} />
         <span class="a large">A</span>
       </div>
     </div>
@@ -95,7 +95,28 @@
   .a { font-family: var(--font-ui); color: var(--label-2); }
   .small { font-size: 13px; }
   .large { font-size: 22px; }
-  input[type='range'] { flex: 1; accent-color: var(--tint); }
+  /* UISlider: a 4 pt track filled with the tint up to the value, and a 28 pt white thumb. */
+  input[type='range'] {
+    flex: 1;
+    height: 28px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+  input[type='range']::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--tint) var(--value), var(--fill-1) var(--value));
+  }
+  input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 28px;
+    height: 28px;
+    margin-top: -12px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  }
   .fonts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .font { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 72px; border-radius: 14px; background: var(--cell); }
   .font span { font-size: 24px; line-height: 1.1; }

@@ -23,12 +23,23 @@
 
   let open = $state(false)
   let anchor: HTMLButtonElement
-  let pos = $state({ top: 0, left: 0, right: 0 })
+  let pos = $state({ top: 0, bottom: 0, left: 0, right: 0, up: false })
 
   function toggle() {
     const r = anchor.getBoundingClientRect()
-    pos = { top: r.bottom + 6, left: r.left, right: innerWidth - r.right }
+    // Opens upward when it wouldn't fit below, as UIMenu does near the bottom of the screen.
+    const up = r.bottom + 6 + items.length * 45 > innerHeight - 16
+    pos = { top: r.bottom + 6, bottom: innerHeight - r.top + 6, left: r.left, right: innerWidth - r.right, up }
     open = !open
+  }
+
+  /**
+   * Moves the menu to <body>: a blurred bar (backdrop-filter) becomes the containing block for fixed children,
+   * which would shrink the dismiss veil to the bar and trap the menu under the bottom capsule.
+   */
+  function portal(node: HTMLElement) {
+    document.body.append(node)
+    return { destroy: () => node.remove() }
   }
 
   function choose(item: MenuItem) {
@@ -43,14 +54,16 @@
 </button>
 
 {#if open}
-  <div class="veil" onclick={() => (open = false)} aria-hidden="true"></div>
+  <div class="veil" use:portal onclick={() => (open = false)} aria-hidden="true"></div>
   <div
     class="menu"
+    use:portal
     role="menu"
-    style:top="{pos.top}px"
+    style:top={pos.up ? undefined : `${pos.top}px`}
+    style:bottom={pos.up ? `${pos.bottom}px` : undefined}
     style:left={align === 'left' ? `${pos.left}px` : undefined}
     style:right={align === 'right' ? `${pos.right}px` : undefined}
-    style:transform-origin={align === 'right' ? 'top right' : 'top left'}
+    style:transform-origin="{pos.up ? 'bottom' : 'top'} {align}"
   >
     {#each items as item}
       <button role="menuitem" class:destructive={item.destructive} onclick={() => choose(item)}>

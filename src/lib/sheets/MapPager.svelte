@@ -9,6 +9,8 @@
   let { maps, index = $bindable(0) }: { maps: Article[]; index?: number } = $props()
 
   let urls = $state<Record<string, string>>({})
+  // Maps are several megabytes each once decoded; let them go with the sheet.
+  $effect(() => () => Object.values(urls).forEach((u) => URL.revokeObjectURL(u)))
   $effect(() => {
     for (const i of [index - 1, index, index + 1]) {
       const m = maps[i]
@@ -104,7 +106,7 @@
   }
 </script>
 
-<div class="pager" bind:clientWidth={box.w} bind:clientHeight={box.h}>
+<div class="pager" data-no-sheet-drag bind:clientWidth={box.w} bind:clientHeight={box.h}>
   <div class="strip" class:settling style:transform="translateX({swipe}px)">
     {#each [index - 1, index, index + 1] as i (i)}
       {#if maps[i]}
@@ -135,6 +137,8 @@
 <style>
   /* As tall as a portrait map at the sheet's full width, within the screen. */
   .pager { position: relative; overflow: hidden; border-radius: 12px; width: 100%; height: min(70vh, calc((100vw - 40px) * 1.5)); }
+  /* Landscape: leave room for the title and the "9 of 14" row. */
+  @media (orientation: landscape) { .pager { height: calc(100vh - 170px); } }
   .strip { position: absolute; inset: 0; }
   .strip.settling { transition: transform 0.28s var(--ease-ios); }
   .page { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; border-radius: 12px; }

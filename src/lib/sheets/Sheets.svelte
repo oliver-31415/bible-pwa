@@ -8,11 +8,15 @@
   import AnnotateSheet from './AnnotateSheet.svelte'
   import ReadingSheet from './ReadingSheet.svelte'
 
-  const close = () => nav.close()
+  // Only the sheet that asked: a sheet opened while the last one was still closing must stay open.
+  const closer = (s: unknown) => () => {
+    if (nav.sheet === s) nav.close()
+  }
 </script>
 
 {#if nav.sheet}
   {@const s = nav.sheet}
+  {@const close = closer(s)}
   {#key s}
     {#if s.kind === 'import'}<ImportSheet file={s.file} onclose={close} />
     {:else if s.kind === 'navigator'}<Navigator onclose={close} />
