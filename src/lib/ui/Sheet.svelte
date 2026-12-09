@@ -40,6 +40,17 @@
   let dragging = $state(false)
   let panel: HTMLDivElement
   let tallest = $state(0)
+  // Unsaved work also holds back an app update (updates.ts looks for data-dirty).
+  const isDirty = $derived(dirty?.() ?? false)
+
+  // Named by its header's title, for VoiceOver.
+  onMount(() => {
+    const h = panel.querySelector('.head h2')
+    if (!h) return
+    h.id ||= `sheet-title-${Math.random().toString(36).slice(2)}`
+    panel.setAttribute('aria-labelledby', h.id)
+  })
+
   /** Content scrolled under the header: it gets its hairline, as a navigation bar does. */
   let edge = $state(false)
 
@@ -66,6 +77,7 @@
 
   /** Closing by gesture (pull, tap outside, Escape); the sheet's own Cancel and Save call dismiss() directly. */
   function leave() {
+    if (closing) return
     if (!dirty?.()) return dismiss()
     drag = 0
     nav.confirm({
@@ -109,15 +121,18 @@
 
   // A pointer only becomes a drag after 6 px down, so tapping Cancel or a tab doesn't nudge the sheet.
   let pending: number | null = null
+  let pendingT = 0
   function down(e: PointerEvent, content: boolean) {
     if ((e.pointerType === 'mouse' && e.button !== 0) || ownsDrag(e.target)) return
     if (content && (e.pointerType !== 'mouse' || (scroller?.scrollTop ?? 0) > 0)) return
     pending = e.clientY
+    pendingT = e.timeStamp
   }
   function move(e: PointerEvent) {
     if (touching) return
     if (pending != null && e.clientY - pending >= 6) {
-      begin(pending, e.timeStamp)
+      // From the press, so the first velocity is real rather than 6 px in no time (a false flick).
+      begin(pending, pendingT)
       pending = null
     }
     if (dragging) follow(e.clientY, e.timeStamp)
@@ -133,6 +148,7 @@
   let touching = false
   let touchStartX = 0
   let touchStartY = 0
+  let touchStartT = 0
   let atTop = false
   /** Controls that move with the finger themselves: a slider, a field, a zoomed map. */
   const ownsDrag = (t: EventTarget | null) => !!(t as Element | null)?.closest?.('input, textarea, [data-no-sheet-drag]')
@@ -142,16 +158,20 @@
     touching = true
     touchStartX = e.touches[0].clientX
     touchStartY = e.touches[0].clientY
+    touchStartT = e.timeStamp
     atTop = (scroller?.scrollTop ?? 0) <= 0
   }
   function touchMove(e: TouchEvent) {
     if (!touching) return
     const y = e.touches[0].clientY
     if (!dragging) {
-      // A sideways swipe (the recent places, a map) belongs to what's under the finger.
-      if (Math.abs(e.touches[0].clientX - touchStartX) > Math.abs(y - touchStartY)) return void (touching = false)
-      if (!atTop || y - touchStartY < 6 || (scroller?.scrollTop ?? 0) > 0) return
-      begin(touchStartY, e.timeStamp)
+      // Once it's moved 6 px: a sideways swipe (the recent places, a map) belongs to what's under the finger.
+      const dx = Math.abs(e.touches[0].clientX - touchStartX)
+      const dy = y - touchStartY
+      if (dx < 6 && Math.abs(dy) < 6) return
+      if (dx > Math.abs(dy)) return void (touching = false)
+      if (!atTop || dy < 6 || (scroller?.scrollTop ?? 0) > 0) return
+      begin(touchStartY, touchStartT)
     }
     e.preventDefault()
     follow(y, e.timeStamp)
@@ -184,8 +204,7 @@
 
 <svelte:window onpointermove={move} onpointerup={() => { pending = null; if (!touching) release() }} onpointercancel={cancel} onkeydown={(e) => e.key === 'Escape' && !nav.alert && leave()} />
 
-<!-- A dimmed sheet's scrim is VoiceOver's way out, as UIKit's dimming view offers "Dismiss". -->
-<div class="scrim" class:shown class:clear={!dim} style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={leave} role={dim ? 'button' : undefined} aria-label={dim ? 'Dismiss' : undefined} aria-hidden={dim ? undefined : 'true'} tabindex="-1" onkeydown={() => {}}></div>
+<div class="scrim" class:shown class:clear={!dim} style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={leave} aria-hidden="true"></div>
 <div
   class="sheet"
   class:shown
@@ -195,10 +214,13 @@
   bind:this={panel}
   role="dialog"
   aria-modal={dim}
+  data-dirty={isDirty || undefined}
   style:transform={shown ? `translateY(${drag}px)` : 'translateY(100%)'}
   style:max-height={maxHeight}
   style:min-height={keepHeight && tallest ? `min(${tallest}px, ${maxHeight ?? '100%'})` : undefined}
 >
+  <!-- VoiceOver's way out of a modal sheet, which hides the scrim: UIKit offers the same as an escape gesture. -->
+  {#if dim}<button class="vo-close" onclick={leave}>Close</button>{/if}
   <div class="head" class:edge onpointerdown={(e) => down(e, false)}>
     <div class="grabber"></div>
     {@render header?.()}
@@ -218,7 +240,9 @@
     z-index: 40;
   }
   /* Undimmed: taps reach the page above, as with UIKit's undimmed detent. */
-  .scrim.clear { background: transparent; pointer-events: none; }
+  .scrim.clear, .scrim:not(.shown) { pointer-events: none; }
+  .scrim.clear { background: transparent; }
+  .vo-close { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sheet {
     position: fixed;
     left: 0;

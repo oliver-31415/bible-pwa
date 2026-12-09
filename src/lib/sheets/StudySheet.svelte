@@ -54,15 +54,36 @@
   let mapIndex = $state(0)
   const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
 
-  // Loaded together, so a sheet opened on Footnotes lands there instead of flashing Notes first.
+  // A page turn re-points the sheet: back to its first verse, at the top. Declared before the loads below, so they
+  // only ever see the new chapter with the reset verse.
+  let shownRef = untrack(() => request.ref)
+  $effect(() => {
+    const r = ref
+    if (r !== untrack(() => shownRef)) {
+      shownRef = r
+      stepped = null
+      if (scroller) scroller.scrollTop = 0
+    }
+  })
+  $effect(() => {
+    const r = ref
+    let stale = false
+    if (r && reader.translation) db.verseNumbers(reader.translation.id, r.book, r.chapter).then((v) => !stale && (verses = v))
+    return () => (stale = true)
+  })
+
+  // Loaded together, so a sheet opened on Footnotes lands there instead of flashing Notes first. A slower, older load
+  // (stepping fast, or turning the page) never overwrites a newer one.
   $effect(() => {
     if (!ref) return
     const [s, e] = [start, end]
+    let stale = false
     Promise.all([
       db.notesAt(ref.book, ref.chapter * 1000 + s, ref.chapter * 1000 + e),
       db.marks(ref.book, ref.chapter * 1000 + s, ref.chapter * 1000 + e),
       db.mentioning(ref.book, ref.chapter * 1000 + s, ref.chapter * 1000 + e),
-    ]).then(([notes, marks, mentions]) => (data = { notes, marks, mentions }))
+    ]).then(([notes, marks, mentions]) => !stale && (data = { notes, marks, mentions }))
+    return () => (stale = true)
   })
 
   onMount(async () => {
@@ -70,16 +91,6 @@
     if (scroller && place.notesScroll && !anchor) scroller.scrollTop = place.notesScroll
   })
 
-  let shownRef = ref
-  $effect(() => {
-    const r = ref
-    if (r && reader.translation) db.verseNumbers(reader.translation.id, r.book, r.chapter).then((v) => (verses = v))
-    if (r !== untrack(() => shownRef)) {
-      shownRef = r
-      stepped = null
-      if (scroller) scroller.scrollTop = 0
-    }
-  })
 
   $effect(() => {
     const a = anchor

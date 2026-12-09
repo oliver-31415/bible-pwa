@@ -155,7 +155,7 @@
 {#if editing && tag}<TopicDialog {tag} onclose={() => (editing = false)} />{/if}
 
 {#if adding}
-  <FormSheet title="Add Verse" confirm="Add" canConfirm={!!parsed} onconfirm={addVerse} onclose={() => (adding = false)} dirty={() => !!refText.trim() || !!note.trim()}>
+  <FormSheet title="Add Verse" confirm="Add" canConfirm={!!parsed} onconfirm={addVerse} onclose={() => { adding = false; refText = ''; note = '' }} dirty={() => !!refText.trim() || !!note.trim()}>
     <input class="field" bind:this={refField} bind:value={refText} placeholder="e.g. rom 8:28-30" autocomplete="off" autocapitalize="off" />
     <p class="hint">{parsed ? reference(parsed.book, parsed.chapter, parsed.verse ?? 1, Math.max(parsed.verse ?? 1, parsed.verseEnd ?? 1)) : refText.trim() ? 'Not a reference yet' : 'Book, chapter and verse'}</p>
     <!-- The same editor as notes elsewhere, so references that will link show as you type them. -->

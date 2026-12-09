@@ -13,6 +13,12 @@
     }, t.action ? 5000 : 2600)
   })
 
+  // VoiceOver and a keyboard start on the alert's safe choice, as UIAlertController's preferred action.
+  let alertEl = $state<HTMLDivElement>()
+  $effect(() => {
+    if (nav.alert && alertEl) (alertEl.querySelector<HTMLButtonElement>('.cancel') ?? alertEl.querySelector('button'))?.focus()
+  })
+
   function act(run?: () => void) {
     nav.alert = null
     run?.()
@@ -22,7 +28,7 @@
 {#if nav.alert}
   {@const a = nav.alert}
   <div class="dim" aria-hidden="true"></div>
-  <div class="alert" role="alertdialog" aria-modal="true" aria-label={a.title}>
+  <div class="alert" bind:this={alertEl} role="alertdialog" aria-modal="true" aria-label={a.title}>
     <div class="msg">
       <h2>{a.title}</h2>
       {#if a.message}<p>{a.message}</p>{/if}

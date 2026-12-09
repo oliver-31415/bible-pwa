@@ -44,6 +44,9 @@
     }
     if (chapters[i] !== current) {
       selection = new Set()
+      // A jump elsewhere (a link in a note on the page) leaves notes open on the old chapter behind; they close.
+      const open = untrack(() => nav.sheet)
+      if (open?.kind === 'study' && open.ref && (open.ref.book !== chapters[i].book || open.ref.chapter !== chapters[i].chapter)) nav.close()
       reader.onChapterShown(chapters[i])
     }
   })

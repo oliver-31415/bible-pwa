@@ -39,7 +39,10 @@
   const backLabel = $derived(back ?? nav.backTitle(depth))
   $effect(() => {
     const tone = scrolled > 44 || below ? 'bar' : grouped ? 'grouped' : 'bg'
-    untrack(() => (nav.tones[depth] = tone))
+    untrack(() => {
+      nav.tones[depth] = tone
+      nav.grouped[depth] = grouped
+    })
   })
 </script>
 
@@ -107,11 +110,11 @@
     padding-right: 8px;
     margin-left: -4px;
   }
-  .back span { margin-left: -4px; max-width: 112px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .back span { margin-left: -4px; max-width: 96px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .small {
     position: absolute;
-    left: 120px;
-    right: 120px;
+    left: 136px;
+    right: 136px;
     text-align: center;
     font: var(--t-headline);
     white-space: nowrap;

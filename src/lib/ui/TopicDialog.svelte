@@ -36,7 +36,7 @@
   }
 </script>
 
-<FormSheet title={tag ? 'Edit Topic' : 'New Topic'} confirm={tag ? 'Save' : 'Done'} canConfirm={!!name.trim() && !clash} onconfirm={save} {onclose} dirty={() => name.trim() !== (tag?.name ?? '') || description.trim() !== (tag?.description ?? '').trim()}>
+<FormSheet title={tag ? 'Edit Topic' : 'New Topic'} confirm={tag ? 'Save' : 'Done'} canConfirm={!!name.trim() && !clash} onconfirm={save} {onclose} dirty={() => name.trim() !== (tag?.name ?? '') || description.trim() !== (tag?.description ?? '').trim() || (!!tag && color !== tag.color)}>
   <input bind:this={field} class="field" bind:value={name} placeholder="Name" autocapitalize="words" enterkeyhint="done" onkeydown={(e) => e.key === 'Enter' && field.blur()} />
   {#if clash}<p class="hint error">You already have a topic called that.</p>{/if}
   <div class="colours">

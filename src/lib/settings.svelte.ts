@@ -160,11 +160,11 @@ export type StatusTone = 'bar' | 'bg' | 'grouped'
  * iOS paints a home-screen app's status bar with theme-color, so it follows the screen beneath it, darkened as the
  * page is when a sheet dims it. Once the app's own theme is known it wins over the system's, in both tags.
  */
-export function setStatusBar(tone: StatusTone, dimmed: boolean) {
+export function setStatusBar(tone: StatusTone, dimmed: boolean, grouped: boolean) {
   const css = getComputedStyle(document.documentElement)
   let color = css.getPropertyValue({ bar: '--bar-solid', bg: '--bg', grouped: '--bg-grouped' }[tone]).trim()
   // In landscape the page beside the app's safe-area insets shows too; it matches the screen rather than banding.
-  document.body.style.background = css.getPropertyValue(tone === 'grouped' ? '--bg-grouped' : '--bg').trim()
+  document.body.style.background = css.getPropertyValue(grouped ? '--bg-grouped' : '--bg').trim()
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1]
   if (dimmed && hex) {
     const alpha = Number(/([\d.]+)\s*\)\s*$/.exec(css.getPropertyValue('--scrim'))?.[1] ?? 0)

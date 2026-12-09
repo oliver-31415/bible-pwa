@@ -27,10 +27,11 @@
 
   function toggle() {
     const r = anchor.getBoundingClientRect()
-    // Opens upward when it wouldn't fit below, as UIMenu does near the bottom of the screen.
-    const up = r.bottom + 6 + items.length * 45 > innerHeight - 16
-    // A menu taller than the room left (landscape, many Bibles) scrolls rather than running off screen.
-    const room = (up ? r.top : innerHeight - r.bottom) - 22
+    // Opens upward near the bottom of the screen, as UIMenu does: when it doesn't fit below and there's more room
+    // above. A menu taller than its room (landscape, many Bibles) scrolls rather than running off screen.
+    const below = innerHeight - r.bottom
+    const up = below < items.length * 45 + 22 && r.top > below
+    const room = Math.max(120, (up ? r.top : below) - 22)
     pos = { top: r.bottom + 6, bottom: innerHeight - r.top + 6, left: r.left, right: innerWidth - r.right, up, room }
     open = !open
   }

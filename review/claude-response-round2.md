@@ -121,3 +121,36 @@ New in this pass:
   colour removes the visible banding; the translucent bars still end at the inset, which only shows in landscape.
 - **1.4, close buttons on Navigator, Reading and Compare:** these sheets are dimmed, so a tap outside, a pull or the
   scrim's VoiceOver "Dismiss" closes them. Only the undimmed Study sheet needs a visible ×.
+
+## Gemini's check of the round-2 fixes (gemini-round2-verify.md): all 10 applied
+1. **Keyboard:**
+   - The window or visual-viewport pan is undone whenever the keyboard is up.
+   - The focused field is scrolled clear inside its own `.scroll`, never with `scrollIntoView`; that runs when the
+     keyboard rises and on `focusin`, and skips the primer.
+2. **Menu:** it opens upward only with more room above, and its room is at least 120 px.
+3. **VoiceOver in modal sheets** (Gemini was right that `aria-modal` hid the scrim, so decline 2's premise was wrong):
+   - A modal sheet carries a visually hidden "Close" button inside it, rather than a visible × on every sheet.
+   - Sheets are labelled by their header `h2`.
+   - An alert focuses its cancel button.
+4. **Sheet:**
+   - `leave()` ignores a sheet that's already closing, and a fading scrim takes no taps.
+   - The touch path waits 6 px before choosing a direction.
+   - Drags measure velocity from the press.
+5. **Study sheet:**
+   - The reset effect comes before the loads, and the loads drop stale results.
+   - A jump to another chapter from the page closes notes left open on the old one.
+6. **Status bar:**
+   - `theme-color` follows a system light/dark switch.
+   - The body background follows the screen's grouped flag rather than its scroll tone.
+7. **Annotate:**
+   - The editor grows when its text is replaced.
+   - "only" reopens an exact passage if there is one, so it never duplicates.
+   - Rows press.
+   - New Topic primes the keyboard.
+8. **Chrome:** sheets, drafts and editors pause the tucking; the app's own `scrollToVerse` never counts as reading.
+9. **Settings:** switches keep the 16 pt inset; only the check and ⋯ column sits 12 pt in.
+10. **Smaller fixes:**
+    - The Back label is capped at 96 px, and the small title's insets are 136 px.
+    - Changing a topic's colour counts as an edit.
+    - Add Verse clears when closed.
+    - Dirty sheets set `data-dirty`, so updates wait for every form.

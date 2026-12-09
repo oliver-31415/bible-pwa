@@ -7,20 +7,31 @@ export function trackKeyboard() {
   if (!vv) return
   const root = document.documentElement
   let up = false
+
+  // Scrolls the focused field (with an editor's Cancel and Save) above the keyboard inside its own scroller, never by
+  // moving the window. The hidden primer is skipped; the real field gets its turn on focusin.
+  const reveal = () => {
+    const el = document.activeElement
+    if (!(el instanceof HTMLElement) || el.id === 'keyboard-primer' || !el.matches('input, textarea')) return
+    const target = el.closest('.editor') ?? el
+    const scroller = target.closest('.scroll')
+    if (!scroller) return
+    const limit = Math.min(vv.offsetTop + vv.height, scroller.getBoundingClientRect().bottom) - 12
+    const over = target.getBoundingClientRect().bottom - limit
+    if (over > 0) scroller.scrollTop += over
+  }
+
   const update = () => {
     const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
     root.style.setProperty('--kb', `${Math.round(kb)}px`)
-    // iOS also scrolls the window to show the caret, which would add to the --kb lift and push headers off screen.
-    // Undo that, and let the field's own scroller bring it (and its buttons) clear of the keyboard instead.
-    if (kb > 0 && window.scrollY > 0) window.scrollTo(0, 0)
-    if (kb > 0 && !up) {
-      const field = document.activeElement instanceof HTMLElement ? document.activeElement.closest('.editor, .field, input') : null
-      requestAnimationFrame(() => field?.scrollIntoView({ block: 'nearest' }))
-    }
+    // iOS also pans to show the caret, which would add to the --kb lift and push headers off screen. Undo it.
+    if (kb > 0 && (window.scrollY > 0 || vv.offsetTop > 0)) window.scrollTo(0, 0)
+    if (kb > 0 && !up) requestAnimationFrame(reveal)
     up = kb > 0
   }
   vv.addEventListener('resize', update)
   vv.addEventListener('scroll', update)
+  document.addEventListener('focusin', () => up && requestAnimationFrame(reveal))
   // iOS often leaves the window scrolled after the keyboard goes, which shifts every fixed element and misplaces taps.
   document.addEventListener('focusout', () => setTimeout(() => {
     if (!document.activeElement || document.activeElement === document.body) window.scrollTo(0, 0)

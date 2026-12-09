@@ -257,6 +257,8 @@
   }
 
   function scrollToVerse(v: number, smooth: boolean, gap = 12) {
+    // The app's own scrolling, even just after a tap, never tucks the bar away.
+    touchedAt = -Infinity
     const el = rowEl(v)
     if (!el) return
     // Show the section heading above the verse if there is one, otherwise a little breathing room.
@@ -309,6 +311,8 @@
     const top = scroller.scrollTop
     const dy = top - lastTop
     lastTop = top
+    // With notes, a draft or an editor open, the controls stay; scrolls then don't count towards hiding them later.
+    if (nav.sheet || draft || editingId != null) return void (travel = 0)
     // Travel builds in one direction and resets when it turns, so a wobble doesn't flicker the bar.
     travel = Math.sign(dy) === Math.sign(travel) ? travel + dy : dy
     const nearEnd = scroller.scrollHeight - scroller.clientHeight - top < 40
@@ -452,8 +456,6 @@
     padding-bottom: calc(var(--safe-bottom) + 120px + var(--kb, 0px) + var(--study-pad, 0px));
     background: var(--bg);
   }
-  /* The in-place editor's Save row scrolls clear of the keyboard, which covers the bottom of this scroller. */
-  .chapter :global(.editor) { scroll-margin-bottom: calc(var(--kb, 0px) + 12px); }
   .opening {
     display: flex;
     flex-direction: column;

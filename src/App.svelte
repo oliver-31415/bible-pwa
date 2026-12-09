@@ -19,11 +19,13 @@
   applyTheme()
   $effect(() => {
     void settings.value
+    void settings.dark
     const depth = nav.stack.length - 1
     const tone = depth === 0 ? 'bar' : (nav.tones[depth] ?? 'bar')
     const dimmed = nav.dimmed
+    const grouped = depth > 0 && !!nav.grouped[depth]
     // After applyTheme's effect has put the new theme's colours on <html>.
-    requestAnimationFrame(() => setStatusBar(tone, dimmed))
+    requestAnimationFrame(() => setStatusBar(tone, dimmed, grouped))
   })
   onMount(async () => {
     reader.start()

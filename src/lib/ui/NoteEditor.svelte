@@ -56,6 +56,12 @@
     mirror.scrollTop = area.scrollTop
   }
 
+  // Also when the text is replaced from outside (the sheet switching passages), not only as it's typed.
+  $effect(() => {
+    void text
+    if (area) grow()
+  })
+
   onMount(() => {
     grow()
     if (!autofocus) return

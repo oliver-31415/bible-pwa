@@ -54,6 +54,8 @@ class Nav {
 
   /** What each screen shows under the status bar, and whether a sheet dims the page; App sets theme-color from them. */
   tones = $state<Record<number, StatusTone>>({})
+  /** Screens with the grouped background, which also fills the landscape margins beside them. */
+  grouped = $state<Record<number, boolean>>({})
   dimmed = $state(false)
 
   /** The previous screen's title for screen `depth`'s Back button. */
@@ -65,6 +67,7 @@ class Nav {
   private forget(depth: number) {
     delete this.titles[depth]
     delete this.tones[depth]
+    delete this.grouped[depth]
   }
 
   get top() {

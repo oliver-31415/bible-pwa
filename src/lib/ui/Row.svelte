@@ -59,6 +59,8 @@
   /* Trailing marks share one 44 pt column, so a checkmark and a ⋯ line up down the group. */
   .trail { display: flex; align-items: center; margin-right: -12px; }
   .trail > :global(*) { min-width: 44px; }
+  /* A switch keeps the cell's own inset, lining up with the other controls in its group. */
+  .trail:has(> :global(.switch)) { margin-right: 0; }
   .lead {
     display: grid;
     place-items: center;

@@ -6,6 +6,7 @@
   import { Plus, Check } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
   import NoteEditor from '../ui/NoteEditor.svelte'
+  import { primeKeyboard } from '../keyboard'
   import { db } from '../db/client.svelte'
   import { nav, type SheetRequest } from '../nav.svelte'
   import { reader } from '../reader.svelte'
@@ -121,7 +122,7 @@
         </p>
       {/if}
       {#if adopted}
-        <button class="only pressable" onclick={() => show(null, r.start, r.end)}>Note on {r.chapter}:{r.start}{r.end > r.start ? `–${r.end}` : ''} only</button>
+        <button class="only pressable" onclick={async () => show(await db.findPassage(r.book, r.chapter, r.start, r.end), r.start, r.end)}>Note on {r.chapter}:{r.start}{r.end > r.start ? `–${r.end}` : ''} only</button>
       {/if}
       <h3>Topics</h3>
       <div class="chips">
@@ -132,7 +133,7 @@
           </button>
         {/each}
         {#if newTag == null}
-          <button class="chip add pressable" onclick={() => (newTag = '')}><Plus size={15} strokeWidth={2.6} />New Topic</button>
+          <button class="chip add pressable" onclick={() => { primeKeyboard(); newTag = '' }}><Plus size={15} strokeWidth={2.6} />New Topic</button>
         {:else}
           <input
             use:focusNow
@@ -161,7 +162,7 @@
         <h3 class="also">Also on these verses</h3>
         <div class="others">
           {#each others as o (o.passage.id)}
-            <button class="other" onclick={() => show(o, o.passage.verseStart, o.passage.verseEnd)}>
+            <button class="other row-press" onclick={() => show(o, o.passage.verseStart, o.passage.verseEnd)}>
               <span class="bar" style:background={o.tags[0] ? tagColor(o.tags[0].color) : 'var(--separator)'}></span>
               <span class="grow">
                 <span class="ref">{reference(r.book, r.chapter, o.passage.verseStart, o.passage.verseEnd)}</span>
