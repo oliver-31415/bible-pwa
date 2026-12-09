@@ -1,0 +1,330 @@
+<script lang="ts">
+  // The study Bible on the selected verses: its notes (plus the owner's own notes that mention them), cross-references
+  // and translation footnotes, as tabs under a pinned title with ‹ › to step verse by verse. Links open articles in
+  // place (with a back stack) or jump to verses; a cross-reference peeks at its verse first. The same sheet shows
+  // maps, the articles list, book introductions and index entries.
+  import { onMount, tick } from 'svelte'
+  import { ChevronLeft, ChevronRight } from '@lucide/svelte'
+  import Sheet from '../ui/Sheet.svelte'
+  import Segmented from '../ui/Segmented.svelte'
+  import MapPager from './MapPager.svelte'
+  import { db } from '../db/client.svelte'
+  import { nav, type SheetRequest, type StudyPlace } from '../nav.svelte'
+  import { reader } from '../reader.svelte'
+  import { passageLabel, reference, spanLabel } from '../labels'
+  import { getBook } from '../data/books'
+  import { sanitize, linkClick, verseLink, crossRefCodes, footnoteLead, unlinkLead, indexSubject } from '../rich'
+  import { CROSS_REFERENCE, FOOTNOTE, type Article, type PassageWithTags, type StudyNote, type VerseMark } from '../types'
+
+  let { request, onclose }: { request: Extract<SheetRequest, { kind: 'study' }>; onclose: () => void } = $props()
+  let sheet: Sheet
+  let scroller = $state<HTMLDivElement>()
+
+  const ref = request.ref
+  const place: StudyPlace = request.place ?? {}
+
+  type Tab = 'notes' | 'crossrefs' | 'footnotes'
+  let tab = $state<Tab>(place.tab ?? 'notes')
+  // One verse can be stepped through the chapter with the arrows; a range stays as opened.
+  let stepped = $state<number | null>(place.verse ?? null)
+  const start = $derived(stepped ?? request.start)
+  const end = $derived(stepped ?? request.end)
+
+  let data = $state<{ notes: StudyNote[]; marks: VerseMark[]; mentions: PassageWithTags[] } | null>(null)
+  let verses = $state<number[]>([])
+  let anchor = $state<string | null>(place.article ?? null)
+  // Articles opened from other articles, so Back retraces them.
+  let history = $state<string[]>([])
+  let article = $state<Article | null>(null)
+  let maps = $state<Article[]>([])
+  let contents = $state<{ essays: Article[]; charts: Article[] } | null>(null)
+  let mapIndex = $state(0)
+  const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
+
+  // Loaded together, so a sheet opened on Footnotes lands there instead of flashing Notes first.
+  $effect(() => {
+    if (!ref) return
+    const [s, e] = [start, end]
+    Promise.all([
+      db.notesAt(ref.book, ref.chapter * 1000 + s, ref.chapter * 1000 + e),
+      db.marks(ref.book, ref.chapter * 1000 + s, ref.chapter * 1000 + e),
+      db.mentioning(ref.book, ref.chapter * 1000 + s, ref.chapter * 1000 + e),
+    ]).then(([notes, marks, mentions]) => (data = { notes, marks, mentions }))
+  })
+
+  onMount(async () => {
+    if (ref && reader.translation) verses = await db.verseNumbers(reader.translation.id, ref.book, ref.chapter)
+    await tick()
+    if (scroller && place.notesScroll && !anchor) scroller.scrollTop = place.notesScroll
+  })
+
+  $effect(() => {
+    const a = anchor
+    article = null
+    if (!a) return
+    if (a === 'maps' || a.startsWith('map')) {
+      db.articleTitles('map').then((m) => {
+        maps = m
+        mapIndex = Math.max(0, m.findIndex((x) => x.anchor === a))
+      })
+    }
+    if (a === '@articles') {
+      Promise.all([db.articleTitles('art'), db.articleTitles('sbcht')]).then(([e, c]) => {
+        contents = { essays: e.filter((x) => /^art\d+$/.test(x.anchor)), charts: c.filter((x) => x.title.trim()) }
+      })
+    } else if (a !== 'maps' && !a.startsWith('map')) db.article(a).then((x) => (article = x))
+  })
+
+  const crossRefs = $derived(data?.marks.filter((m) => m.kind === CROSS_REFERENCE) ?? [])
+  const footnotes = $derived(data?.marks.filter((m) => m.kind === FOOTNOTE) ?? [])
+  const tabs = $derived(
+    [
+      (data?.notes.length || data?.mentions.length) && 'notes',
+      crossRefs.length && 'crossrefs',
+      footnotes.length && 'footnotes',
+    ].filter(Boolean) as Tab[],
+  )
+  const shownTab = $derived(tabs.includes(tab) ? tab : tabs[0] ?? 'notes')
+  const several = $derived(new Set(footnotes.map((m) => m.translationId)).size > 1)
+  const isMap = $derived(!!anchor && anchor !== 'maps' && anchor.startsWith('map'))
+
+  function openArticle(a: string) {
+    if (anchor) history = [...history, anchor]
+    anchor = a
+    if (scroller) scroller.scrollTop = 0
+  }
+
+  const back = $derived(history.length > 0 || (anchor != null && ref != null))
+  function goBack() {
+    if (history.length) {
+      anchor = history[history.length - 1]
+      history = history.slice(0, -1)
+    } else anchor = null
+  }
+
+  /** Where the sheet is, so swiping back after a link returns here. */
+  function here(): StudyPlace {
+    return { article: anchor, notesScroll: anchor ? 0 : scroller?.scrollTop ?? 0, tab: shownTab, verse: stepped }
+  }
+
+  function onLink(href: string) {
+    if (href.startsWith('bible:a/')) return openArticle(href.slice(8))
+    const v = verseLink(href)
+    if (!v) return
+    // Links take you there; the breadcrumb brings you back to this sheet as it was.
+    nav.trail = [...nav.trail, { ...request, place: here() }]
+    reader.jumpTo(v.book, v.chapter, v.verse, false)
+    sheet.dismiss()
+  }
+
+  function step(to: number) {
+    stepped = to
+    if (scroller) scroller.scrollTop = 0
+    nav.studyVerse = to
+  }
+
+  // A cross-reference opens in place first, in the translation being read; "Open" then goes there.
+  let peeks = $state<Record<number, { href: string; text: string | null }[]>>({})
+  async function peek(markId: number, href: string) {
+    const list = peeks[markId] ?? []
+    if (list.some((p) => p.href === href)) {
+      peeks = { ...peeks, [markId]: list.filter((p) => p.href !== href) }
+      return
+    }
+    const v = verseLink(href)
+    const t = reader.translation
+    if (!v || !t) return onLink(href)
+    const text = (await db.range(t.id, v.book, v.chapter, v.verse, v.verse))[0]?.text ?? null
+    peeks = { ...peeks, [markId]: [...list, { href, text }] }
+  }
+
+  const at = $derived(verses.indexOf(start))
+  const title = $derived.by(() => {
+    if (!anchor) return ref ? reference(ref.book, ref.chapter, start, end) : ''
+    if (anchor === 'maps') return 'Maps'
+    if (anchor === '@articles') return 'Articles'
+    if (isMap) return (maps[mapIndex]?.title ?? '').replace(/^Map \d+:\s*/, '')
+    if (anchor.startsWith('conc')) return indexSubject(article?.title ?? '').subject
+    return article?.title ?? ''
+  })
+
+  const chartBook = /^sbcht(?:intro)?(\d{2})/
+  const bookOf = (a: Article) => Number(chartBook.exec(a.anchor)?.[1] ?? 0)
+
+  /** Essay blocks with their kind: a paragraph that is nothing but bold text heads a section; italic, a subsection. */
+  function blocks(html: string) {
+    const doc = new DOMParser().parseFromString(`<body>${sanitize(html)}</body>`, 'text/html')
+    return [...doc.body.children].filter((el) => el.textContent?.trim() || el.tagName === 'TABLE').map((el) => {
+      const only = el.children.length === 1 && el.children[0].textContent === el.textContent ? el.children[0].tagName : ''
+      const kind = /^(B|STRONG)$/.test(only) ? 'heading' : /^(I|EM)$/.test(only) ? 'subheading' : 'paragraph'
+      return { kind, el }
+    })
+  }
+</script>
+
+<Sheet
+  bind:this={sheet}
+  bind:scroller
+  {onclose}
+  full={anchor != null}
+  keepHeight={anchor == null}
+  maxHeight={anchor == null && ref ? '64%' : undefined}
+>
+  {#snippet header()}
+    <div class="head">
+      <div class="title-row">
+        {#if back && anchor}
+          <button class="back pressable" aria-label="Back" onclick={goBack}><ChevronLeft size={28} strokeWidth={2.2} /></button>
+        {/if}
+        <h2>{title}</h2>
+        {#if !anchor && ref && start === end && at >= 0 && verses.length > 1}
+          <button class="arrow pressable" aria-label="Previous verse" disabled={at <= 0} onclick={() => step(verses[at - 1])}><ChevronLeft size={24} strokeWidth={2.2} /></button>
+          <button class="arrow pressable" aria-label="Next verse" disabled={at >= verses.length - 1} onclick={() => step(verses[at + 1])}><ChevronRight size={24} strokeWidth={2.2} /></button>
+        {/if}
+      </div>
+      {#if !anchor && tabs.length > 1}
+        <Segmented
+          options={tabs}
+          value={shownTab}
+          label={(t) => ({ notes: 'Notes', crossrefs: 'Cross-refs', footnotes: 'Footnotes' })[t]}
+          onchange={(t) => (tab = t)}
+        />
+      {/if}
+    </div>
+  {/snippet}
+
+  <div class="content">
+    {#if !anchor && ref}
+      {#if !data}
+        <div class="loading"></div>
+      {:else if tabs.length === 0}
+        <p class="empty">Nothing on these verses.</p>
+      {:else if shownTab === 'notes'}
+        {#if data.mentions.length}
+          <section class="mentions">
+            <h3>In your notes</h3>
+            {#each data.mentions as p (p.passage.id)}
+              <button class="mention pressable" disabled={p.passage.book === 0} onclick={() => onLink(`bible:v/${String(p.passage.book).padStart(2, '0')}${String(p.passage.chapter).padStart(3, '0')}${String(p.passage.verseStart).padStart(3, '0')}`)}>
+                <strong>{passageLabel(p.passage)}</strong>
+                <span>{p.passage.note}</span>
+              </button>
+            {/each}
+          </section>
+        {/if}
+        {#each data.notes as n (n.id)}
+          <div class="note prose" onclick={(e) => linkClick(e, onLink)} role="presentation">{@html sanitize(unlinkLead(n.html))}</div>
+        {/each}
+      {:else}
+        {@const list = shownTab === 'crossrefs' ? crossRefs : footnotes}
+        {#each list as m (m.id)}
+          <div class="mark">
+            {#if start !== end || (shownTab === 'footnotes' && several)}
+              <div class="lead">{[start !== end ? `v${m.pos % 1000}` : '', shownTab === 'footnotes' && several ? abbreviations.get(m.translationId) : ''].filter(Boolean).join(' · ')}</div>
+            {/if}
+            {#if m.phrase.trim()}<div class="phrase reading">{m.phrase}</div>{/if}
+            {#if m.kind === FOOTNOTE}
+              <!-- An alternative rendering of scripture, so it's set like scripture; the title already names the verse. -->
+              <div class="footnote reading" onclick={(e) => linkClick(e, onLink)} role="presentation">{@html sanitize(m.html.replace(footnoteLead, ''))}</div>
+            {:else}
+              <div class="refs prose" onclick={(e) => linkClick(e, (href) => (href.startsWith('bible:v/') ? peek(m.id!, href) : onLink(href)))} role="presentation">{@html sanitize(crossRefCodes(m.html))}</div>
+              {#each peeks[m.id!] ?? [] as p (p.href)}
+                {@const v = verseLink(p.href)!}
+                <div class="peek">
+                  <p class="reading">{p.text ?? ''}</p>
+                  <button class="pressable tint" onclick={() => onLink(p.href)}>Open {getBook(v.book).name.replace(/^Psalms$/, 'Psalm')} {v.chapter}:{v.verse}</button>
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {/each}
+      {/if}
+    {:else if anchor === 'maps'}
+      <div class="list">
+        {#each maps as m, i (m.anchor)}
+          <button class="item pressable" onclick={() => openArticle(m.anchor)}>
+            <span class="no">{i + 1}</span>{m.title.replace(/^Map \d+:\s*/, '')}
+          </button>
+        {/each}
+      </div>
+    {:else if isMap && maps.length}
+      <MapPager {maps} bind:index={mapIndex} />
+    {:else if anchor === '@articles' && contents}
+      {@const here = contents.charts.filter((c) => bookOf(c) === reader.current.book)}
+      {@const elsewhere = contents.charts.filter((c) => bookOf(c) !== reader.current.book)}
+      <div class="list">
+        {#each [...here, ...(contents.essays.length ? [{ label: 'Essays' }] : []), ...contents.essays, ...elsewhere] as a, i}
+          {#if 'label' in a}
+            <h3 class:first={i === 0}>{a.label}</h3>
+          {:else}
+            {@const prev = i > 0 ? [...here, ...(contents.essays.length ? [{ label: 'Essays' }] : []), ...contents.essays, ...elsewhere][i - 1] : null}
+            {#if a.anchor.startsWith('sbcht') && (!prev || 'label' in prev || !prev.anchor.startsWith('sbcht') || bookOf(prev) !== bookOf(a))}
+              <h3 class:first={i === 0}>Charts · {bookOf(a) ? getBook(bookOf(a)).name : ''}</h3>
+            {/if}
+            <button class="item pressable" onclick={() => openArticle(a.anchor)}>{a.title}</button>
+          {/if}
+        {/each}
+      </div>
+    {:else if article}
+      {#if anchor?.startsWith('conc')}
+        {@const a = article}
+        <button class="make pressable" onclick={async () => { const id = await db.topicFromIndex(a, indexSubject(a.title).subject); sheet.dismiss(); nav.push({ kind: 'topic', tagId: id }) }}>Make a Topic</button>
+      {/if}
+      <div class="article" onclick={(e) => linkClick(e, onLink)} role="presentation">
+        {#each blocks(article.html) as b, i}
+          {#if b.kind === 'heading'}
+            <h4 class:first={i === 0}>{b.el.textContent}</h4>
+          {:else if b.kind === 'subheading' && i === 0}
+            <p class="byline">{b.el.textContent}</p>
+          {:else if b.kind === 'subheading'}
+            <h5>{b.el.textContent}</h5>
+          {:else}
+            <div class="prose block">{@html b.el.outerHTML}</div>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+  </div>
+</Sheet>
+
+<style>
+  .head { padding: 0 20px 12px; display: flex; flex-direction: column; gap: 12px; }
+  .title-row { display: flex; align-items: center; min-height: 40px; }
+  h2 { flex: 1; margin: 0; font: var(--t-title2); letter-spacing: -0.01em; }
+  .back { display: grid; place-items: center; width: 40px; height: 44px; margin-left: -12px; color: var(--tint); }
+  .arrow { display: grid; place-items: center; width: 40px; height: 44px; color: var(--tint); }
+  .arrow:last-child { margin-right: -10px; }
+  .content { padding: 4px 20px 32px; }
+  .loading { height: 120px; }
+  .empty { color: var(--label-2); }
+  .note { padding: 14px 0; }
+  .note + .note, .mentions + .note { box-shadow: 0 -0.5px 0 var(--separator); }
+  .note:first-child { padding-top: 4px; }
+  .mentions h3, .list h3 { font: var(--t-footnote); text-transform: uppercase; letter-spacing: 0.02em; color: var(--tint); margin: 6px 0 8px; }
+  .list h3 { margin-top: 18px; }
+  .list h3.first { margin-top: 2px; }
+  .mention { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 6px 0 12px; }
+  .mention strong { font: var(--t-subhead); font-weight: 600; }
+  .mention span { font: var(--t-subhead); color: var(--label-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .mark { padding: 8px 0 10px; }
+  .lead { font: var(--t-caption); color: var(--label-2); margin-bottom: 2px; }
+  .phrase { font-style: italic; color: var(--label-2); font-size: 15px; line-height: 1.4; }
+  .footnote { font-size: 17px; line-height: 1.5; }
+  .peek { margin: 8px 0 4px; }
+  .peek p { margin: 0; padding-left: 14px; box-shadow: inset 2px 0 0 var(--separator-opaque); font-size: 17px; line-height: 1.5; }
+  .peek button { display: block; margin: 6px 0 0 auto; font: var(--t-subhead); }
+  .list { display: flex; flex-direction: column; }
+  .item { display: flex; align-items: baseline; text-align: left; padding: 12px 0; font: var(--t-body); }
+  .item + .item { box-shadow: 0 -0.5px 0 var(--separator); }
+  .no { width: 32px; flex: none; font: var(--t-subhead); color: var(--label-2); }
+  .make { display: block; margin-bottom: 14px; padding: 10px 16px; border-radius: 12px; background: var(--fill-3); color: var(--tint); font: var(--t-headline); }
+  .article h4 { font: var(--t-headline); margin: 24px 0 0; }
+  .article h4.first { margin-top: 0; }
+  .article h5 { font: italic 400 17px/1.45 var(--font-ui); margin: 16px 0 0; }
+  .article .byline { font: italic var(--t-subhead); color: var(--label-2); margin: 0 0 10px; }
+  .article .block { margin-top: 10px; }
+  .article h4 + .block, .article h5 + .block { margin-top: 6px; }
+  .article :global(table) { width: 100%; border-collapse: collapse; font: var(--t-subhead); }
+  .article :global(td), .article :global(th) { padding: 6px 8px 6px 0; vertical-align: top; text-align: left; border-bottom: 0.5px solid var(--separator); }
+  .article :global(tr:first-child td) { color: var(--tint); font-weight: 600; }
+  .article :global(ul), .article :global(ol) { padding-left: 20px; margin: 0; }
+</style>

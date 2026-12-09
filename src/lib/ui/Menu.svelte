@@ -1,0 +1,101 @@
+<script lang="ts" module>
+  export interface MenuItem {
+    label: string
+    icon?: import('svelte').Component<{ size?: number; strokeWidth?: number }>
+    checked?: boolean
+    destructive?: boolean
+    run: () => void
+  }
+</script>
+
+<script lang="ts">
+  // An iOS pull-down menu: a blurred rounded panel that springs from its button, with hairline-separated rows,
+  // a checkmark on the current choice and icons on the right, as UIMenu draws them.
+  import type { Snippet } from 'svelte'
+  import { Check } from '@lucide/svelte'
+
+  let { items, label, children, align = 'right' }: {
+    items: MenuItem[]
+    label: string
+    children: Snippet
+    align?: 'left' | 'right'
+  } = $props()
+
+  let open = $state(false)
+  let anchor: HTMLButtonElement
+  let pos = $state({ top: 0, left: 0, right: 0 })
+
+  function toggle() {
+    const r = anchor.getBoundingClientRect()
+    pos = { top: r.bottom + 6, left: r.left, right: innerWidth - r.right }
+    open = !open
+  }
+
+  function choose(item: MenuItem) {
+    open = false
+    // Let the menu close before the action opens anything else.
+    setTimeout(item.run, 120)
+  }
+</script>
+
+<button class="anchor pressable" bind:this={anchor} aria-label={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
+  {@render children()}
+</button>
+
+{#if open}
+  <div class="veil" onclick={() => (open = false)} aria-hidden="true"></div>
+  <div
+    class="menu"
+    role="menu"
+    style:top="{pos.top}px"
+    style:left={align === 'left' ? `${pos.left}px` : undefined}
+    style:right={align === 'right' ? `${pos.right}px` : undefined}
+    style:transform-origin={align === 'right' ? 'top right' : 'top left'}
+  >
+    {#each items as item}
+      <button role="menuitem" class:destructive={item.destructive} onclick={() => choose(item)}>
+        <span class="check">{#if item.checked}<Check size={17} strokeWidth={2.6} />{/if}</span>
+        <span class="label">{item.label}</span>
+        {#if item.icon}<item.icon size={19} strokeWidth={1.9} />{/if}
+      </button>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .anchor { display: grid; place-items: center; min-width: 44px; min-height: 44px; color: var(--tint); }
+  .veil { position: fixed; inset: 0; z-index: 60; }
+  .menu {
+    position: fixed;
+    z-index: 61;
+    min-width: 250px;
+    max-width: calc(100vw - 32px);
+    border-radius: 13px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+    -webkit-backdrop-filter: blur(40px) saturate(180%);
+    backdrop-filter: blur(40px) saturate(180%);
+    box-shadow: 0 10px 50px rgba(0, 0, 0, 0.25), 0 0 0 0.5px var(--separator);
+    animation: pop 0.32s var(--ease-ios);
+  }
+  @keyframes pop {
+    from { transform: scale(0.6); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 11px 16px 11px 8px;
+    font: var(--t-body);
+    text-align: left;
+    color: var(--label);
+  }
+  .menu button + button { box-shadow: 0 -0.5px 0 var(--separator); }
+  .menu button:active { background: var(--fill-2); }
+  .menu button.destructive { color: #ff3b30; }
+  .check { width: 20px; display: grid; place-items: center; flex: none; }
+  .label { flex: 1; }
+</style>

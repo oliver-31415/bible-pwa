@@ -1,0 +1,171 @@
+// The owner's preferences, as on Android (data/Prefs.kt), kept in localStorage, and the theme they produce.
+
+import { Hct, argbFromHex, hexFromArgb } from '@material/material-color-utilities'
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+export type ReadingFont = 'system' | 'literata' | 'garamond' | 'sans'
+export type LineSpacing = 'compact' | 'normal' | 'relaxed'
+export type Margins = 'narrow' | 'normal' | 'wide'
+
+export const ACCENTS: { name: string; hex: string }[] = [
+  { name: 'Plum', hex: '#6b4e9b' },
+  { name: 'Blue', hex: '#2b6cb0' },
+  { name: 'Teal', hex: '#00796b' },
+  { name: 'Green', hex: '#4f7a3a' },
+  { name: 'Rose', hex: '#a64d6b' },
+  { name: 'Amber', hex: '#b7791f' },
+  { name: 'Slate', hex: '#5a6b7d' },
+]
+
+export const FONTS: { id: ReadingFont; label: string; family: string }[] = [
+  // ui-serif is New York on Apple devices: the system's own book face.
+  { id: 'system', label: 'New York', family: "ui-serif, 'New York', Georgia, serif" },
+  { id: 'literata', label: 'Literata', family: "'Literata', ui-serif, Georgia, serif" },
+  { id: 'garamond', label: 'Garamond', family: "'EB Garamond', ui-serif, Georgia, serif" },
+  { id: 'sans', label: 'San Francisco', family: '-apple-system, system-ui, sans-serif' },
+]
+
+export const SPACING: Record<LineSpacing, { label: string; factor: number }> = {
+  compact: { label: 'Compact', factor: 1.45 },
+  normal: { label: 'Normal', factor: 1.63 },
+  relaxed: { label: 'Relaxed', factor: 1.85 },
+}
+
+export const MARGINS: Record<Margins, { label: string; px: number }> = {
+  narrow: { label: 'Narrow', px: 22 },
+  normal: { label: 'Normal', px: 30 },
+  wide: { label: 'Wide', px: 46 },
+}
+
+export interface Settings {
+  themeMode: ThemeMode
+  accent: string
+  /** Warm paper tones instead of plain surfaces. */
+  paper: boolean
+  /** True black in dark theme. */
+  pureBlack: boolean
+  textScale: number
+  font: ReadingFont
+  spacing: LineSpacing
+  margins: Margins
+  verseNumbers: boolean
+  headings: boolean
+  // Things that take space on the page, each of which some readers won't want.
+  footnoteMarkers: boolean
+  marginNotes: boolean
+  noteLinks: boolean
+  introLink: boolean
+  studyButton: boolean
+  /** The navigator asks for a verse after the chapter. */
+  pickVerse: boolean
+  /** The translation the app opens in; 0 means whichever was read last. */
+  defaultTranslation: number
+}
+
+const DEFAULTS: Settings = {
+  themeMode: 'system',
+  accent: ACCENTS[0].hex,
+  paper: false,
+  pureBlack: false,
+  textScale: 1,
+  font: 'literata',
+  spacing: 'normal',
+  margins: 'narrow',
+  verseNumbers: true,
+  headings: true,
+  footnoteMarkers: true,
+  marginNotes: true,
+  noteLinks: true,
+  introLink: true,
+  studyButton: true,
+  pickVerse: false,
+  defaultTranslation: 0,
+}
+
+const KEY = 'bible.settings'
+
+function load(): Settings {
+  try {
+    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+  } catch {
+    return { ...DEFAULTS }
+  }
+}
+
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+
+class SettingsStore {
+  value = $state<Settings>(load())
+  systemIsDark = $state(systemDark.matches)
+
+  constructor() {
+    systemDark.addEventListener('change', (e) => (this.systemIsDark = e.matches))
+  }
+
+  get dark() {
+    return this.value.themeMode === 'dark' || (this.value.themeMode === 'system' && this.systemIsDark)
+  }
+
+  update(change: Partial<Settings>) {
+    this.value = { ...this.value, ...change }
+    try {
+      localStorage.setItem(KEY, JSON.stringify(this.value))
+    } catch {
+      // Private browsing: the change still applies for this session.
+    }
+  }
+
+  /** The accent as a tint: deep in light, lifted in dark (HCT tone 40 and 78), as Material builds its primary. */
+  tint(dark = this.dark) {
+    const hct = Hct.fromInt(argbFromHex(this.value.accent))
+    return hexFromArgb(Hct.from(hct.hue, Math.max(hct.chroma, 36), dark ? 78 : 40).toInt())
+  }
+
+  readingFamily() {
+    return FONTS.find((f) => f.id === this.value.font)?.family ?? FONTS[1].family
+  }
+}
+
+export const settings = new SettingsStore()
+
+/** Reflects the settings on <html>, so every component's colours follow. */
+export function applyTheme() {
+  $effect(() => {
+    const s = settings.value
+    const root = document.documentElement
+    const dark = settings.dark
+    root.dataset.theme = dark ? 'dark' : 'light'
+    root.toggleAttribute('data-paper', s.paper)
+    root.toggleAttribute('data-black', s.pureBlack)
+    root.style.setProperty('--tint', settings.tint(dark))
+    root.style.setProperty('--font-reading', settings.readingFamily())
+    const bar = getComputedStyle(root).getPropertyValue('--bar-solid').trim()
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bar || (dark ? '#000' : '#fff'))
+  })
+}
+
+/** Topic colours on a dark page: lifted to tone 70 so they read, as on Android. */
+export function tagColor(argb: number, dark = settings.dark) {
+  const hex = hexFromArgb(argb >>> 0)
+  if (!dark) return hex
+  const hct = Hct.fromInt(argb >>> 0)
+  return hexFromArgb(Hct.from(hct.hue, hct.chroma, 70).toInt())
+}
+
+export const TAG_COLORS = [0xff6750a4, 0xffb3261e, 0xff00897b, 0xff1e88e5, 0xfff57c00, 0xff43a047, 0xff6d4c41, 0xff546e7a].map((c) => c | 0)
+
+/** The six highlight colours, with the opaque deep shade each takes on a dark page. */
+export const HIGHLIGHTS: { argb: number; light: string; dark: string }[] = [
+  { argb: 0xffffd54f | 0, light: 'rgba(255, 213, 79, 0.42)', dark: '#5c4b0e' },
+  { argb: 0xff81c784 | 0, light: 'rgba(129, 199, 132, 0.42)', dark: '#24472c' },
+  { argb: 0xff64b5f6 | 0, light: 'rgba(100, 181, 246, 0.42)', dark: '#1d4060' },
+  { argb: 0xfff48fb1 | 0, light: 'rgba(244, 143, 177, 0.42)', dark: '#5e2a43' },
+  { argb: 0xffffb74d | 0, light: 'rgba(255, 183, 77, 0.42)', dark: '#66391a' },
+  { argb: 0xffb39ddb | 0, light: 'rgba(179, 157, 219, 0.42)', dark: '#3f3666' },
+]
+
+export function highlightFill(argb: number, dark = settings.dark) {
+  const h = HIGHLIGHTS.find((x) => x.argb === argb)
+  if (!h) return dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)'
+  return dark ? h.dark : h.light
+}

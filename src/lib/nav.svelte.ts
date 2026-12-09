@@ -1,0 +1,127 @@
+// Navigation: a stack of full screens over the reader (pushed and popped like UINavigationController, with the
+// interactive edge swipe back), one sheet at a time, and alerts. There is no browser chrome in a home-screen app,
+// so the app owns Back; the stack also mirrors into history so the hardware/gesture back on other platforms works.
+
+export type Screen =
+  | { kind: 'reader' }
+  | { kind: 'library'; tab?: 'topics' | 'notes' | 'highlights' | 'index' }
+  | { kind: 'topic'; tagId: number }
+  | { kind: 'search'; query?: string }
+  | { kind: 'settings' }
+
+export type SheetRequest =
+  | { kind: 'navigator' }
+  | { kind: 'study'; ref: { book: number; chapter: number } | null; start: number; end: number; place?: StudyPlace }
+  | { kind: 'compare'; book: number; chapter: number; start: number; end: number }
+  | { kind: 'annotate'; book: number; chapter: number; start: number; end: number; passageId?: number; focusNote?: boolean }
+  | { kind: 'reading' }
+  | { kind: 'import'; file: File }
+  | { kind: 'addVerse'; tagId: number }
+  | { kind: 'topicEdit'; tagId?: number }
+
+/** Where someone was in the study sheet when they followed a link out of it, so swiping back returns there. */
+export interface StudyPlace {
+  article?: string | null
+  notesScroll?: number
+  articleScroll?: number
+  tab?: 'notes' | 'crossrefs' | 'footnotes'
+  verse?: number | null
+}
+
+export interface AlertRequest {
+  title: string
+  message?: string
+  actions: { label: string; role?: 'cancel' | 'destructive'; run?: () => void }[]
+}
+
+class Nav {
+  stack = $state<Screen[]>([{ kind: 'reader' }])
+  sheet = $state<SheetRequest | null>(null)
+  alert = $state<AlertRequest | null>(null)
+  toast = $state<{ text: string; action?: { label: string; run: () => void }; id: number } | null>(null)
+  /**
+   * Study sheets left by following a link, newest last. The reader shows a "‹ Notes" breadcrumb that reopens the
+   * last one where it was, as Android's back swipe does; iOS shows the same idea as "‹ App" in the status bar.
+   */
+  trail = $state<SheetRequest[]>([])
+  /** The verse the open study sheet has stepped to with its arrows; the reader keeps it selected and in view. */
+  studyVerse = $state<number | null>(null)
+
+  get top() {
+    return this.stack[this.stack.length - 1]
+  }
+
+  push(screen: Screen) {
+    this.stack = [...this.stack, screen]
+    history.pushState({ depth: this.stack.length }, '')
+  }
+
+  /** True while the top screen slides away. */
+  popping = $state(false)
+  /** History moves the app made itself, whose popstate events it should ignore. */
+  skip = 0
+
+  /**
+   * Back one screen. Called by the back button, the edge swipe (already off screen, so not animated) and the
+   * browser's own back.
+   */
+  pop(fromHistory = false, animated = true) {
+    if (this.stack.length <= 1 || this.popping) return
+    if (!fromHistory) {
+      this.skip++
+      history.back()
+    }
+    if (!animated) {
+      this.stack = this.stack.slice(0, -1)
+      return
+    }
+    this.popping = true
+    setTimeout(() => {
+      this.stack = this.stack.slice(0, -1)
+      this.popping = false
+    }, 340)
+  }
+
+  /** Back to the reader, closing every screen. */
+  home() {
+    const n = this.stack.length - 1
+    if (n <= 0) return
+    this.stack = this.stack.slice(0, 1)
+    this.skip++
+    history.go(-n)
+  }
+
+  open(sheet: SheetRequest) {
+    this.studyVerse = null
+    this.sheet = sheet
+  }
+
+  close() {
+    this.sheet = null
+  }
+
+  confirm(alert: AlertRequest) {
+    this.alert = alert
+  }
+
+  say(text: string, action?: { label: string; run: () => void }) {
+    this.toast = { text, action, id: Date.now() }
+  }
+}
+
+export const nav = new Nav()
+
+history.replaceState({ depth: 1 }, '')
+addEventListener('popstate', (e: PopStateEvent) => {
+  if (nav.skip > 0) {
+    nav.skip--
+    return
+  }
+  const depth = (e.state?.depth as number) ?? 1
+  if (nav.sheet) {
+    nav.close()
+    history.pushState({ depth: nav.stack.length }, '')
+    return
+  }
+  if (nav.stack.length > depth) nav.pop(true)
+})

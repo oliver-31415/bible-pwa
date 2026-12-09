@@ -1,0 +1,248 @@
+<script lang="ts">
+  // Search: the Bible (every imported translation, shown in the one being read, misspellings answered with the
+  // nearest real words), the owner's own notes and topics, or the study Bible. A search bar in the navigation bar,
+  // the source as a segmented control, and the Bible's scope (All · OT · NT · this book) beneath.
+  import { onMount } from 'svelte'
+  import { ChevronLeft, Search as SearchIcon, X } from '@lucide/svelte'
+  import Segmented from '../ui/Segmented.svelte'
+  import { db } from '../db/client.svelte'
+  import { nav } from '../nav.svelte'
+  import { reader } from '../reader.svelte'
+  import { tagColor } from '../settings.svelte'
+  import { getBook, chapterName } from '../data/books'
+  import { createVocabulary, buildQuery, type Vocabulary } from '../data/vocabulary'
+  import { passageLabel, spanLabel } from '../labels'
+  import { indexSubject } from '../rich'
+  import type { Article, PassageWithTags, StudyNote, Tag, Verse } from '../types'
+
+  let { query: initial = '' }: { query?: string } = $props()
+  let query = $state(initial)
+  type Source = 'bible' | 'mine' | 'study'
+  type Scope = 'all' | 'old' | 'new' | 'book'
+  let source = $state<Source>('bible')
+  let scope = $state<Scope>('all')
+  let field: HTMLInputElement
+
+  type Results =
+    | { kind: 'idle' }
+    | { kind: 'loading' }
+    | { kind: 'bible'; hits: { verse: Verse; inCurrent: boolean; otherId: number | null }[]; highlight: string[]; shown: string[] }
+    | { kind: 'mine'; passages: PassageWithTags[]; tags: Tag[] }
+    | { kind: 'study'; notes: StudyNote[]; articles: Article[] }
+  let results = $state<Results>({ kind: 'idle' })
+
+  let vocab: Promise<Vocabulary> | null = null
+  /** The word list for spelling suggestions; built once from the whole index, ahead of the first search. */
+  function vocabulary() {
+    vocab ??= db.vocabulary().then((rows) => createVocabulary(new Map(rows.map((r) => [r.term, r.doc]))))
+    return vocab
+  }
+
+  onMount(() => {
+    setTimeout(() => field?.focus(), 350)
+    vocabulary()
+  })
+
+  const book = reader.current.book
+  const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => {
+    const q = query.trim()
+    const [src, sc, t] = [source, scope, reader.translation]
+    clearTimeout(timer)
+    if (!q || !t) {
+      results = { kind: 'idle' }
+      return
+    }
+    // Debounce typing.
+    timer = setTimeout(async () => {
+      results = { kind: 'loading' }
+      if (src === 'mine') return void (results = { kind: 'mine', ...(await db.searchMine(q)) })
+      if (src === 'study') return void (results = { kind: 'study', ...(await db.searchStudy(q)) })
+      const words = await vocabulary()
+      const fts = buildQuery(q, (w, prefix) => (words.has(w, prefix) ? [] : words.similar(w, prefix)))
+      if (!fts) return void (results = { kind: 'idle' })
+      const [from, to] = sc === 'old' ? [1, 39] : sc === 'new' ? [40, 66] : sc === 'book' ? [book, book] : [1, 999]
+      const hits = await db.search(t.id, fts.match, from, to, 1000).catch(() => [])
+      if (query.trim() === q) results = { kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown }
+    }, 220)
+  })
+
+  const terms = $derived(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+
+  /** The text with words matching a term in bold; `anywhere` also matches inside words, as Study search does. */
+  function emphasise(text: string, words: string[], anywhere = false) {
+    const out: { t: string; b: boolean }[] = []
+    let at = 0
+    for (const m of text.matchAll(/[\p{L}\p{N}’']+/gu)) {
+      const w = m[0].toLowerCase()
+      const hit = words.some((x) => (anywhere ? w.includes(x) : w.startsWith(x)))
+      if (m.index! > at) out.push({ t: text.slice(at, m.index), b: false })
+      out.push({ t: m[0], b: hit })
+      at = m.index! + m[0].length
+    }
+    out.push({ t: text.slice(at), b: false })
+    return out
+  }
+
+  /** The text around the first match, so long notes show why they matched; block edges become spaces. */
+  function snippet(html: string, words: string[], headword?: string) {
+    let text = new DOMParser().parseFromString(html.replace(/<\/?(p|br|tr|td|th|li|div|h\d)[^>]*>/g, ' '), 'text/html').body.textContent ?? ''
+    if (headword) text = expandHeadword(text, headword)
+    const lower = text.toLowerCase()
+    const at = Math.min(...words.map((w) => lower.indexOf(w)).filter((i) => i >= 0), Infinity)
+    if (!isFinite(at) || at < 60) return text
+    const from = text.indexOf(' ', at - 60)
+    return '…' + text.slice(from + 1)
+  }
+
+  /** The index prints its headword as its first letter ("anointed with g"); spelt out, the match shows. */
+  function expandHeadword(text: string, title: string) {
+    const word = indexSubject(title).subject.toLowerCase()
+    const c = word[0]
+    if (!c || 'aio'.includes(c)) return text
+    return text.replace(new RegExp(`(?<![\\p{L}'’])${c}(?!\\p{L})`, 'giu'), (m) => (m === m.toUpperCase() ? word[0].toUpperCase() + word.slice(1) : word))
+  }
+
+  function open(b: number, c: number, v: number) {
+    reader.jumpTo(b, c, v)
+    nav.home()
+  }
+
+  const kindOf = (a: Article) => (a.anchor.startsWith('conc') ? 'Index' : a.anchor.startsWith('art') ? 'Essay' : a.anchor.startsWith('bk') ? 'Introduction' : 'Chart')
+</script>
+
+<div class="page">
+  <header class="bar">
+    <div class="row">
+      <button class="back pressable" aria-label="Back" onclick={() => nav.pop()}><ChevronLeft size={30} strokeWidth={2.2} /></button>
+      <div class="searchbar">
+        <SearchIcon size={17} strokeWidth={2.2} />
+        <input
+          bind:this={field}
+          bind:value={query}
+          type="search"
+          enterkeyhint="search"
+          autocomplete="off"
+          autocapitalize="off"
+          placeholder={source === 'bible' ? `Search ${(reader.translations ?? []).map((t) => t.abbreviation).join(' and ')}` : source === 'mine' ? 'Search your notes and topics' : 'Search the study notes'}
+          onkeydown={(e) => e.key === 'Enter' && field.blur()}
+        />
+        {#if query}<button class="clear" aria-label="Clear" onclick={() => (query = '')}><X size={14} strokeWidth={3} /></button>{/if}
+      </div>
+    </div>
+    <div class="controls">
+      <Segmented options={['bible', 'mine', 'study'] as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
+      {#if source === 'bible'}
+        <div class="scopes">
+          {#each ['all', 'old', 'new', 'book'] as Scope[] as s}
+            <button class="scope" class:on={scope === s} onclick={() => (scope = s)}>{s === 'all' ? 'All' : s === 'old' ? 'OT' : s === 'new' ? 'NT' : getBook(book).short}</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </header>
+
+  <div class="results scroll" onscroll={() => field?.blur()}>
+    {#if results.kind === 'bible'}
+      {@const r = results}
+      {#if r.hits.length === 0}
+        <p class="none">No verses found</p>
+      {:else}
+        {@const others = [...new Set(r.hits.filter((h) => !h.inCurrent).map((h) => abbreviations.get(h.otherId ?? 0)).filter(Boolean))]}
+        {@const allOther = r.hits.every((h) => !h.inCurrent) && others.length === 1}
+        <p class="summary">
+          {[
+            r.hits.length >= 1000 ? '1,000+ verses' : `${r.hits.length} verse${r.hits.length === 1 ? '' : 's'}`,
+            allOther ? `matched in ${others[0]}` : '',
+            r.shown.length ? `also searched ${r.shown.join(', ')}` : '',
+          ].filter(Boolean).join(' · ')}
+        </p>
+        {#each r.hits as h (h.verse.id)}
+          <button class="hit" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
+            <span class="ref">{chapterName(h.verse.book)} {h.verse.chapter}:{h.verse.verse}{#if !h.inCurrent && !allOther}<span class="other"> · matched in {abbreviations.get(h.otherId ?? 0)}</span>{/if}</span>
+            <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
+          </button>
+        {/each}
+      {/if}
+    {:else if results.kind === 'mine'}
+      {@const r = results}
+      {#if !r.passages.length && !r.tags.length}<p class="none">Nothing found</p>{/if}
+      {#each r.tags as t (t.id)}
+        <button class="hit row" onclick={() => nav.push({ kind: 'topic', tagId: t.id })}>
+          <span class="dot" style:background={tagColor(t.color)}></span>
+          <span class="col"><span class="name">{t.name}</span>{#if t.description}<span class="snip">{t.description}</span>{/if}</span>
+        </button>
+      {/each}
+      {#each r.passages as p (p.passage.id)}
+        <button class="hit" disabled={p.passage.book === 0} onclick={() => open(p.passage.book, p.passage.chapter, p.passage.verseStart)}>
+          <span class="ref" class:free={p.passage.book === 0}>{passageLabel(p.passage)}</span>
+          <span class="snip">{#each emphasise(p.passage.note, terms) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
+        </button>
+      {/each}
+    {:else if results.kind === 'study'}
+      {@const r = results}
+      {#if !r.notes.length && !r.articles.length}<p class="none">Nothing found</p>{/if}
+      <!-- Titles that name the subject first, then the study notes, then articles that only mention it. -->
+      {@const named = r.articles.filter((a) => terms.some((t) => new RegExp(`(^|[^\\p{L}])${t}`, 'iu').test(a.title)))}
+      {@const mentioning = r.articles.filter((a) => !named.includes(a))}
+      {#snippet articleRow(a: Article)}
+        <button class="hit" onclick={() => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: a.anchor } })}>
+          <span class="headrow"><span class="name">{a.anchor.startsWith('conc') ? indexSubject(a.title).subject : a.title}</span><span class="kind">{kindOf(a)}</span></span>
+          <span class="snip">{#each emphasise(snippet(a.html, terms, a.anchor.startsWith('conc') ? a.title : undefined), terms, true) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
+        </button>
+      {/snippet}
+      {#each named as a (a.id)}{@render articleRow(a)}{/each}
+      {#each r.notes as n (n.id)}
+        <button class="hit" onclick={() => nav.open({ kind: 'study', ref: { book: n.book, chapter: Math.floor(n.start / 1000) }, start: n.start % 1000 || 1, end: Math.floor(n.end / 1000) === Math.floor(n.start / 1000) && n.end % 1000 < 999 ? n.end % 1000 : n.start % 1000 || 1 })}>
+          <span class="headrow"><span class="ref">{spanLabel(n.book, n.start, n.end)}</span><span class="kind">Study note</span></span>
+          <span class="snip">{#each emphasise(snippet(n.html, terms), terms, true) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
+        </button>
+      {/each}
+      {#each mentioning as a (a.id)}{@render articleRow(a)}{/each}
+    {/if}
+  </div>
+</div>
+
+<style>
+  .page { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .bar {
+    flex: none;
+    padding-top: var(--safe-top);
+    background: var(--bar);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    box-shadow: 0 0.5px 0 var(--separator);
+  }
+  .row { display: flex; align-items: center; gap: 2px; padding: 4px 12px 0 2px; }
+  .back { display: grid; place-items: center; width: 40px; height: 44px; color: var(--tint); }
+  .searchbar { flex: 1; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 10px; border-radius: 10px; background: var(--fill-3); color: var(--label-2); }
+  .searchbar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: var(--t-body); color: var(--label); -webkit-appearance: none; }
+  .searchbar input::-webkit-search-cancel-button { display: none; }
+  .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
+  .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
+  .scopes { display: flex; gap: 8px; }
+  .scope { flex: 1; height: 30px; border-radius: 15px; background: var(--fill-3); font: 500 14px/18px var(--font-ui); }
+  .scope.on { background: color-mix(in srgb, var(--tint) 24%, transparent); color: var(--tint); }
+  .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
+  .summary { font: var(--t-footnote); color: var(--label-2); margin: 14px 20px 4px; }
+  .none { text-align: center; color: var(--label-2); margin-top: 80px; font: var(--t-headline); }
+  .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }
+  .hit + .hit::before { content: ''; position: absolute; top: 0; left: 20px; right: 0; height: 0.5px; background: var(--separator); }
+  .hit:active { background: var(--fill-3); }
+  .hit.row { flex-direction: row; align-items: center; gap: 12px; }
+  .col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ref { font: var(--t-subhead); font-weight: 600; color: var(--tint); }
+  .ref.free { color: var(--label-2); }
+  .other { font-weight: 400; color: var(--label-2); }
+  .text { font-size: 17px; line-height: 1.5; }
+  .text b { font-weight: 700; }
+  .name { font: var(--t-headline); }
+  .snip { font: var(--t-subhead); color: var(--label-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .snip b { color: var(--label); }
+  .headrow { display: flex; align-items: baseline; gap: 12px; }
+  .headrow > :first-child { flex: 1; }
+  .kind { font: var(--t-caption); color: var(--label-2); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+</style>

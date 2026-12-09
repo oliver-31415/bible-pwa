@@ -1,0 +1,125 @@
+<script lang="ts">
+  // The app shell: the reader at the bottom of a stack of pushed screens, each sliding in from the right and
+  // following a swipe from the left edge back, as in UINavigationController; one sheet at a time above that; then
+  // alerts and toasts.
+  import { onMount, untrack } from 'svelte'
+  import { nav, type Screen } from './lib/nav.svelte'
+  import { reader } from './lib/reader.svelte'
+  import { applyTheme } from './lib/settings.svelte'
+  import Reader from './lib/reader/Reader.svelte'
+  import Welcome from './lib/screens/Welcome.svelte'
+  import Library from './lib/screens/Library.svelte'
+  import TopicScreen from './lib/screens/TopicScreen.svelte'
+  import SearchScreen from './lib/screens/SearchScreen.svelte'
+  import SettingsScreen from './lib/screens/SettingsScreen.svelte'
+  import Sheets from './lib/sheets/Sheets.svelte'
+  import Overlays from './lib/ui/Overlays.svelte'
+
+  applyTheme()
+  onMount(() => {
+    reader.start()
+    // Ask the browser to keep the database through storage pressure; installed web apps are usually granted it.
+    navigator.storage?.persist?.()
+  })
+
+  // The verse the study sheet is on, kept in view above it.
+  let reveal = $state<{ book: number; chapter: number; verse: number } | null>(null)
+  let draft = $state<[number, number] | null>(null)
+  let selection = $state(new Set<number>())
+
+  $effect(() => {
+    const s = nav.sheet
+    const stepped = nav.studyVerse
+    if (s?.kind === 'study' && s.ref) {
+      reveal = { ...s.ref, verse: stepped ?? s.place?.verse ?? s.start }
+      // The selection follows the sheet's arrows; a sheet opened from a footnote marker has none and gets none.
+      if (stepped != null && untrack(() => selection.size) > 0) selection = new Set([stepped])
+    } else if (!s) reveal = null
+  })
+
+  // --- the interactive edge swipe back ---
+  let width = $state(400)
+  let swipe = $state<number | null>(null)
+  let settling = $state(false)
+  let start: { x: number; y: number; t: number } | null = null
+
+  function down(e: PointerEvent) {
+    if (nav.stack.length < 2 || nav.sheet || e.clientX > 24) return
+    start = { x: e.clientX, y: e.clientY, t: e.timeStamp }
+  }
+  function move(e: PointerEvent) {
+    if (!start) return
+    const dx = e.clientX - start.x
+    if (swipe == null && Math.abs(e.clientY - start.y) > Math.abs(dx)) {
+      start = null
+      return
+    }
+    swipe = Math.max(0, dx)
+  }
+  function up(e: PointerEvent) {
+    if (!start || swipe == null) {
+      start = null
+      return
+    }
+    const v = (e.clientX - start.x) / Math.max(1, e.timeStamp - start.t)
+    const back = swipe > width * 0.4 || v > 0.5
+    start = null
+    settling = true
+    swipe = back ? width : 0
+    setTimeout(() => {
+      if (back) nav.pop(false, false)
+      swipe = null
+      settling = false
+    }, 280)
+  }
+
+  const screens = $derived(nav.stack.slice(1))
+  const hasBibles = $derived(reader.translations == null || reader.translations.length > 0)
+
+  function offset(i: number) {
+    // The top screen follows the finger; the one beneath slides in from a third of the way left.
+    const top = i === screens.length - 1
+    const under = i === screens.length - 2
+    if (nav.popping) return top ? 'translateX(100%)' : under ? 'translateX(0)' : 'translateX(-30%)'
+    if (swipe == null) return top ? 'translateX(0)' : 'translateX(-30%)'
+    if (top) return `translateX(${swipe}px)`
+    if (under) return `translateX(${-30 + (30 * swipe) / width}%)`
+    return 'translateX(-30%)'
+  }
+  const readerShift = $derived(
+    screens.length === 0 || (screens.length === 1 && nav.popping) ? 0
+      : screens.length === 1 && swipe != null ? -30 + (30 * swipe) / width : -30,
+  )
+</script>
+
+<svelte:window onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} />
+
+<div class="app" bind:clientWidth={width}>
+  <div class="layer base" class:settling class:dragging={swipe != null && !settling} style:transform="translateX({readerShift}%)">
+    {#if hasBibles}
+      <Reader {reveal} bind:draft bind:selection />
+    {:else}
+      <Welcome />
+    {/if}
+  </div>
+  {#each screens as screen, i (i)}
+    <div class="layer pushed" class:settling class:dragging={swipe != null && !settling} style:transform={offset(i)}>
+      {#if screen.kind === 'library'}<Library tab={screen.tab} />
+      {:else if screen.kind === 'topic'}<TopicScreen tagId={screen.tagId} />
+      {:else if screen.kind === 'search'}<SearchScreen query={screen.query} />
+      {:else if screen.kind === 'settings'}<SettingsScreen />
+      {/if}
+    </div>
+  {/each}
+  <Sheets />
+  <Overlays />
+</div>
+
+<style>
+  .app { position: absolute; inset: 0; overflow: hidden; background: #000; }
+  .layer { position: absolute; inset: 0; background: var(--bg); transition: transform 0.38s var(--ease-ios); will-change: transform; }
+  .layer.dragging { transition: none; }
+  .layer.settling { transition: transform 0.28s var(--ease-out); }
+  .pushed { box-shadow: -8px 0 30px rgba(0, 0, 0, 0.18); animation: push 0.42s var(--ease-ios); }
+  @keyframes push { from { transform: translateX(100%); } }
+</style>

@@ -1,0 +1,345 @@
+<script lang="ts">
+  // The reading screen: a translucent bar (Romans 8 ⌄ · NIV ⌄ · search · notes · more), chapters that swipe
+  // sideways like pages, and a floating capsule at the bottom that becomes the selection toolbar while verses are
+  // selected. Everything else opens as a sheet or a pushed screen.
+  import { ChevronDown, ChevronLeft, ChevronRight, Search, NotebookPen, Ellipsis, Map, FileText, BookOpen, Type, EyeOff, Eye, Settings2, X, Highlighter, BookOpenText, ArrowLeftRight, Copy, Share, PencilLine, Eraser } from '@lucide/svelte'
+  import { reader } from '../reader.svelte'
+  import { nav } from '../nav.svelte'
+  import { settings, HIGHLIGHTS } from '../settings.svelte'
+  import { db } from '../db/client.svelte'
+  import { shortLabel, shareText } from '../labels'
+  import Menu from '../ui/Menu.svelte'
+  import ChapterView from './ChapterView.svelte'
+  import type { ChapterRef } from '../types'
+
+  let { reveal = null, draft = $bindable(null), selection = $bindable(new Set<number>()) }: {
+    reveal?: { book: number; chapter: number; verse: number } | null
+    draft?: [number, number] | null
+    selection?: Set<number>
+  } = $props()
+
+  const t = $derived(reader.translation)
+  const chapters = $derived(reader.chapters)
+  const index = $derived(Math.max(0, chapters.findIndex((c) => c.book === reader.current.book && c.chapter === reader.current.chapter)))
+  const current = $derived(chapters[index] ?? reader.current)
+
+  // When a jump goes to another chapter, move there; the chapter view then scrolls to the verse.
+  $effect(() => {
+    const target = reader.target
+    if (!target || !chapters.length) return
+    const i = chapters.findIndex((c) => c.book === target.book && c.chapter === target.chapter)
+    if (i < 0) {
+      // This translation lacks that chapter: go to the nearest one and drop the jump.
+      const near = chapters.find((c) => c.book >= target.book) ?? chapters[0]
+      reader.consumeTarget({ ...target, book: near.book, chapter: near.chapter, verse: 1 })
+      return
+    }
+    if (chapters[i] !== current) {
+      selection = new Set()
+      reader.onChapterShown(chapters[i])
+    }
+  })
+
+  // --- the sideways pager ---
+  let width = $state(400)
+  let dx = $state(0)
+  let animating = $state(false)
+  let tracking: { x: number; y: number; t: number; horizontal: boolean | null } | null = null
+
+  function down(e: PointerEvent) {
+    if (animating || (e.pointerType === 'mouse' && e.button !== 0)) return
+    tracking = { x: e.clientX, y: e.clientY, t: e.timeStamp, horizontal: null }
+  }
+  function move(e: PointerEvent) {
+    if (!tracking) return
+    const mx = e.clientX - tracking.x
+    const my = e.clientY - tracking.y
+    if (tracking.horizontal == null) {
+      if (Math.abs(mx) < 10 && Math.abs(my) < 10) return
+      tracking.horizontal = Math.abs(mx) > Math.abs(my) * 1.2
+      if (!tracking.horizontal) {
+        tracking = null
+        return
+      }
+    }
+    // Resist past the first and last chapter.
+    const edge = (mx > 0 && index === 0) || (mx < 0 && index === chapters.length - 1)
+    dx = edge ? mx / 4 : mx
+  }
+  function up(e: PointerEvent) {
+    if (!tracking?.horizontal) {
+      tracking = null
+      return
+    }
+    const v = (e.clientX - tracking.x) / Math.max(1, e.timeStamp - tracking.t)
+    tracking = null
+    const go = dx < -width * 0.25 || v < -0.5 ? 1 : dx > width * 0.25 || v > 0.5 ? -1 : 0
+    turn(go)
+  }
+
+  function turn(dir: number) {
+    const next = index + dir
+    if (dir === 0 || next < 0 || next >= chapters.length) {
+      animating = true
+      dx = 0
+      setTimeout(() => (animating = false), 300)
+      return
+    }
+    animating = true
+    dx = -dir * width
+    setTimeout(() => {
+      animating = false
+      dx = 0
+      selection = new Set()
+      draft = null
+      reader.onChapterShown(chapters[next])
+    }, 300)
+  }
+
+  const pages = $derived(
+    [-1, 0, 1].map((o) => ({ o, ref: chapters[index + o] as ChapterRef | undefined })).filter((p) => p.ref),
+  )
+
+  // --- selection ---
+  const start = $derived(selection.size ? Math.min(...selection) : 0)
+  const end = $derived(selection.size ? Math.max(...selection) : 0)
+  let chapterVerses = $state<number[]>([])
+  $effect(() => {
+    if (t) db.verseNumbers(t.id, current.book, current.chapter).then((v) => (chapterVerses = v))
+  })
+  // Notes and topics need one unbroken range.
+  const contiguous = $derived(selection.size > 0 && chapterVerses.filter((v) => v >= start && v <= end).every((v) => selection.has(v)))
+  let palette = $state(false)
+
+  function tap(v: number) {
+    const next = new Set(selection)
+    if (next.has(v)) next.delete(v)
+    else next.add(v)
+    selection = next
+    palette = false
+  }
+  function longPress(v: number) {
+    selection = selection.size === 0 ? new Set([v]) : new Set(range(Math.min(start, v), Math.max(end, v)))
+  }
+  const range = (a: number, b: number) => chapterVerses.filter((v) => v >= a && v <= b)
+
+  async function highlight(color: number | null) {
+    palette = false
+    await db.setHighlight(current.book, current.chapter, [...selection], color)
+    selection = new Set()
+  }
+  async function selectedText() {
+    if (!t) return ''
+    const verses = (await db.chapter(t.id, current.book, current.chapter)).filter((v) => selection.has(v.verse))
+    return shareText(current.book, current.chapter, verses, t.abbreviation)
+  }
+  async function copy() {
+    await navigator.clipboard.writeText(await selectedText())
+    selection = new Set()
+    nav.say('Copied')
+  }
+  async function share() {
+    const text = await selectedText()
+    try {
+      await navigator.share({ text })
+    } catch {
+      // Cancelled, or no share sheet: nothing to do.
+    }
+  }
+  function annotate() {
+    if (!contiguous) return
+    // With notes in the text, the note is written right under the verses; otherwise in the sheet.
+    if (settings.value.marginNotes) draft = [start, end]
+    else nav.open({ kind: 'annotate', book: current.book, chapter: current.chapter, start, end, focusNote: true })
+    selection = new Set()
+  }
+
+  const moreItems = $derived([
+    ...(reader.hasMaps ? [{ label: 'Maps', icon: Map, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: 'maps' } }) }] : []),
+    ...(reader.hasArticles ? [{ label: 'Articles', icon: FileText, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: '@articles' } }) }] : []),
+    // Chapter 1 has the Introduction link; later chapters, or every chapter with the link switched off, reach it here.
+    ...(reader.introBooks.has(current.book) && (current.chapter > 1 || !settings.value.introLink)
+      ? [{ label: 'Introduction', icon: BookOpen, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: `bk${String(current.book).padStart(2, '0')}` } }) }]
+      : []),
+    { label: 'Reading', icon: Type, run: () => nav.open({ kind: 'reading' }) },
+    {
+      label: settings.value.marginNotes ? 'Hide Notes and Topics' : 'Show Notes and Topics',
+      icon: settings.value.marginNotes ? EyeOff : Eye,
+      run: () => settings.update({ marginNotes: !settings.value.marginNotes }),
+    },
+    { label: 'Settings', icon: Settings2, run: () => nav.push({ kind: 'settings' }) },
+  ])
+
+  const translationItems = $derived(
+    (reader.translations ?? []).map((x) => ({ label: `${x.abbreviation} · ${x.name}`, checked: x.id === t?.id, run: () => reader.selectTranslation(x.id) })),
+  )
+</script>
+
+<svelte:window onpointermove={move} onpointerup={up} onpointercancel={up} />
+
+<div class="reader" bind:clientWidth={width}>
+  <div class="strip" class:animating style:transform="translateX({dx}px)" onpointerdown={down}>
+    {#each pages as p (p.ref!.book * 1000 + p.ref!.chapter)}
+      <div class="page" data-current={p.o === 0} style:transform="translateX({p.o * 100}%)">
+        {#if t}
+          <ChapterView
+            translationId={t.id}
+            book={p.ref!.book}
+            chapter={p.ref!.chapter}
+            isCurrent={p.o === 0}
+            selection={p.o === 0 ? selection : new Set()}
+            reveal={p.o === 0 && reveal && reveal.book === p.ref!.book && reveal.chapter === p.ref!.chapter ? reveal.verse : null}
+            draft={p.o === 0 ? draft : null}
+            ontap={tap}
+            onlongpress={longPress}
+            ondraftdone={() => (draft = null)}
+            ontopicsfor={(s, e, passageId) => nav.open({ kind: 'annotate', book: current.book, chapter: current.chapter, start: s, end: e, passageId })}
+          />
+        {/if}
+      </div>
+    {/each}
+  </div>
+
+  <header class="bar">
+    <button class="title pressable" onclick={() => nav.open({ kind: 'navigator' })} aria-label="{shortLabel(current.book, current.chapter)}, choose book and chapter">
+      {shortLabel(current.book, current.chapter)}<ChevronDown size={18} strokeWidth={2.6} />
+    </button>
+    <span class="spacer"></span>
+    {#if (reader.translations?.length ?? 0) > 1}
+      <Menu items={translationItems} label="{t?.abbreviation}, change translation">
+        <span class="abbr">{t?.abbreviation}<ChevronDown size={14} strokeWidth={2.8} /></span>
+      </Menu>
+    {/if}
+    <button class="icon pressable" aria-label="Search" onclick={() => nav.push({ kind: 'search' })}><Search size={22} strokeWidth={2} /></button>
+    <button class="icon pressable" aria-label="Notes and topics" onclick={() => nav.push({ kind: 'library' })}><NotebookPen size={22} strokeWidth={2} /></button>
+    <Menu items={moreItems} label="More"><Ellipsis size={24} strokeWidth={2} /></Menu>
+  </header>
+
+  {#if nav.trail.length && !nav.sheet}
+    <!-- After following a link out of the study sheet: back to it as it was, like iOS's "‹ App" return. -->
+    <button class="crumb pressable" onclick={() => { const last = nav.trail[nav.trail.length - 1]; nav.trail = nav.trail.slice(0, -1); nav.open(last) }}>
+      <ChevronLeft size={17} strokeWidth={2.6} />Study notes
+    </button>
+  {/if}
+
+  <div class="dock">
+    {#if selection.size === 0}
+      <div class="capsule chapter">
+        <button class="pressable" aria-label="Previous chapter" disabled={index === 0} onclick={() => turn(-1)}><ChevronLeft size={22} strokeWidth={2.2} /></button>
+        <button class="label pressable" onclick={() => nav.open({ kind: 'navigator' })}>{shortLabel(current.book, current.chapter)}</button>
+        <button class="pressable" aria-label="Next chapter" disabled={index >= chapters.length - 1} onclick={() => turn(1)}><ChevronRight size={22} strokeWidth={2.2} /></button>
+      </div>
+    {:else if palette}
+      <div class="capsule tools">
+        <button class="pressable" aria-label="Back" onclick={() => (palette = false)}><X size={21} strokeWidth={2.2} /></button>
+        {#each HIGHLIGHTS as h}
+          <button class="swatch pressable" aria-label="Highlight" style:--c="#{(h.argb >>> 0).toString(16).slice(2)}" onclick={() => highlight(h.argb)}></button>
+        {/each}
+        <button class="pressable" aria-label="Remove highlight" onclick={() => highlight(null)}><Eraser size={21} strokeWidth={2} /></button>
+      </div>
+    {:else}
+      <div class="capsule tools">
+        <button class="pressable" aria-label="Clear selection ({selection.size})" onclick={() => (selection = new Set())}><X size={21} strokeWidth={2.2} /></button>
+        <button class="pressable" aria-label="Highlight" onclick={() => (palette = true)}><Highlighter size={21} strokeWidth={2} /></button>
+        {#if reader.hasStudy && settings.value.studyButton}
+          <button class="pressable" aria-label="Study notes" onclick={() => nav.open({ kind: 'study', ref: current, start, end })}><BookOpenText size={21} strokeWidth={2} /></button>
+        {/if}
+        <button class="pressable" aria-label="Compare translations" disabled={!contiguous} onclick={() => nav.open({ kind: 'compare', ...current, start, end })}><ArrowLeftRight size={21} strokeWidth={2} /></button>
+        <button class="pressable" aria-label="Copy" onclick={copy}><Copy size={20} strokeWidth={2} /></button>
+        <button class="pressable" aria-label="Share" onclick={share}><Share size={20} strokeWidth={2} /></button>
+      </div>
+      <button class="fab pressable" class:off={!contiguous} aria-label="Write a note" onclick={annotate}><PencilLine size={22} strokeWidth={2.2} /></button>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .reader { position: absolute; inset: 0; overflow: hidden; background: var(--bg); }
+  .strip { position: absolute; inset: 0; touch-action: pan-y; will-change: transform; }
+  .strip.animating { transition: transform 0.3s var(--ease-ios); }
+  .page { position: absolute; inset: 0; }
+  .bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: var(--safe-top) 6px 0 16px;
+    height: calc(var(--safe-top) + 48px);
+    background: var(--bar);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    box-shadow: 0 0.5px 0 var(--separator);
+  }
+  .title { display: flex; align-items: center; gap: 3px; font: 700 21px/26px var(--font-ui); letter-spacing: -0.01em; min-height: 44px; }
+  .title :global(svg) { color: var(--label-2); }
+  .spacer { flex: 1; }
+  .abbr { display: inline-flex; align-items: center; gap: 2px; font: 600 15px/20px var(--font-ui); color: var(--label-2); padding: 0 6px; }
+  .crumb {
+    position: absolute;
+    z-index: 5;
+    top: calc(var(--safe-top) + 56px);
+    left: 12px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 12px 6px 6px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--separator);
+    color: var(--tint);
+    font: 600 14px/18px var(--font-ui);
+    animation: rise 0.3s var(--ease-ios);
+  }
+  .icon { display: grid; place-items: center; width: 44px; height: 44px; color: var(--tint); }
+  .dock {
+    position: absolute;
+    z-index: 6;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--safe-bottom) + 14px);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .capsule {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    height: 50px;
+    padding: 0 6px;
+    border-radius: 25px;
+    /* Opaque enough that verses scrolling beneath don't show through the controls. */
+    background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    backdrop-filter: blur(30px) saturate(180%);
+    box-shadow: 0 6px 28px rgba(0, 0, 0, 0.16), 0 0 0 0.5px var(--separator);
+    animation: rise 0.3s var(--ease-ios);
+  }
+  @keyframes rise { from { transform: translateY(12px) scale(0.96); opacity: 0; } }
+  .capsule button { display: grid; place-items: center; min-width: 44px; height: 44px; color: var(--label); }
+  .chapter .label { font: 600 15px/20px var(--font-ui); padding: 0 10px; min-width: 110px; }
+  .tools button { color: var(--tint); }
+  .swatch::after { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.15); }
+  .fab {
+    pointer-events: auto;
+    display: grid;
+    place-items: center;
+    width: 50px;
+    height: 50px;
+    border-radius: 25px;
+    background: var(--tint);
+    color: #fff;
+    box-shadow: 0 6px 24px color-mix(in srgb, var(--tint) 40%, transparent);
+    animation: rise 0.3s var(--ease-ios);
+  }
+  :global([data-theme='dark']) .fab { color: #000; }
+  .fab.off { opacity: 0.35; }
+</style>

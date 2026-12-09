@@ -1,0 +1,125 @@
+<script lang="ts">
+  // Writes or edits a note where it's read. A quiet filled box, no outline; references the app recognises turn the
+  // link colour as you type (a mirrored layer behind a transparent textarea), so you know they'll link.
+  import { onMount } from 'svelte'
+  import { findNoteLinks } from '../data/noteLinks'
+
+  let {
+    initial = '',
+    onsave,
+    oncancel,
+    extraLabel,
+    onextra,
+    highlightLinks = true,
+    large = false,
+    placeholder = 'Note',
+    allowEmpty = false,
+    autofocus = true,
+  }: {
+    initial?: string
+    onsave: (text: string) => void
+    oncancel: () => void
+    extraLabel?: string
+    onextra?: () => void
+    highlightLinks?: boolean
+    /** The size the saved note is shown at, so it doesn't reflow when editing starts. */
+    large?: boolean
+    placeholder?: string
+    /** Saving an empty note is meaningful (topics alone, or deleting a note). */
+    allowEmpty?: boolean
+    autofocus?: boolean
+  } = $props()
+
+  let text = $state(initial)
+  let area: HTMLTextAreaElement
+  let mirror: HTMLDivElement
+
+  const segments = $derived.by(() => {
+    if (!highlightLinks) return [{ text, link: false }]
+    const out: { text: string; link: boolean }[] = []
+    let at = 0
+    for (const r of findNoteLinks(text)) {
+      if (r.start > at) out.push({ text: text.slice(at, r.start), link: false })
+      out.push({ text: text.slice(r.start, r.end), link: true })
+      at = r.end
+    }
+    out.push({ text: text.slice(at), link: false })
+    return out
+  })
+
+  function grow() {
+    area.style.height = 'auto'
+    area.style.height = `${Math.max(area.scrollHeight, large ? 76 : 64)}px`
+    mirror.scrollTop = area.scrollTop
+  }
+
+  onMount(() => {
+    grow()
+    if (!autofocus) return
+    area.focus({ preventScroll: true })
+    area.setSelectionRange(text.length, text.length)
+  })
+
+  // Saving an empty new note would do nothing; emptying an existing one deletes it.
+  const canSave = $derived(allowEmpty || initial.trim() !== '' || text.trim() !== '')
+</script>
+
+<div class="editor" class:large>
+  <div class="field">
+    <div class="mirror" bind:this={mirror} aria-hidden="true">{#each segments as s}{#if s.link}<span class="link">{s.text}</span>{:else}{s.text}{/if}{/each}{'​'}</div>
+    <textarea
+      bind:this={area}
+      bind:value={text}
+      oninput={grow}
+      onscroll={() => (mirror.scrollTop = area.scrollTop)}
+      {placeholder}
+      autocapitalize="sentences"
+      rows="2"
+    ></textarea>
+  </div>
+  <div class="buttons">
+    {#if extraLabel}<button class="pressable tint" onclick={onextra}>{extraLabel}</button>{/if}
+    <span class="spacer"></span>
+    <button class="pressable tint" onclick={oncancel}>Cancel</button>
+    <button class="pressable tint strong" disabled={!canSave} onclick={() => onsave(text.trim())}>Save</button>
+  </div>
+</div>
+
+<style>
+  .editor { display: flex; flex-direction: column; gap: 6px; }
+  .field { position: relative; border-radius: 12px; background: var(--fill-3); }
+  .mirror, textarea {
+    font: var(--t-subhead);
+    line-height: 21px;
+    padding: 10px 12px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    overflow-wrap: anywhere;
+  }
+  .large .mirror, .large textarea { font: var(--t-body); line-height: 23px; }
+  .mirror {
+    position: absolute;
+    inset: 0;
+    color: var(--label);
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .mirror .link { color: var(--tint); }
+  textarea {
+    position: relative;
+    display: block;
+    width: 100%;
+    resize: none;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: transparent;
+    caret-color: var(--tint);
+    -webkit-text-fill-color: transparent;
+  }
+  textarea::placeholder { color: var(--label-3); -webkit-text-fill-color: var(--label-3); }
+  .buttons { display: flex; align-items: center; gap: 18px; padding: 2px 2px 0; }
+  .buttons button { font: var(--t-body); padding: 6px 0; }
+  .strong { font-weight: 600 !important; }
+  .spacer { flex: 1; }
+</style>
