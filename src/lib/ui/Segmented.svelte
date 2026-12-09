@@ -1,9 +1,11 @@
 <script lang="ts" generics="T">
   // UISegmentedControl: a grey track with a raised white (dark: grey) thumb that slides to the chosen segment.
-  let { options, value, label, onchange }: {
+  let { options, value, label, name, onchange }: {
     options: T[]
     value: T
     label: (o: T) => string
+    /** A spoken name, when the label is shortened ("OT"). */
+    name?: (o: T) => string
     onchange: (o: T) => void
   } = $props()
 
@@ -16,6 +18,7 @@
     <button
       role="radio"
       aria-checked={i === index}
+      aria-label={name?.(o)}
       class:on={i === index}
       onclick={() => onchange(o)}
     >{label(o)}</button>

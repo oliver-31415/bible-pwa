@@ -1,11 +1,11 @@
 <script lang="ts">
   // Search: the Bible (every imported translation, shown in the one being read, misspellings answered with the
   // nearest real words), the owner's own notes and topics, or the study Bible. A search bar in the navigation bar,
-  // the source as a segmented control; the Bible's scope (All · OT · NT · this book) is a pull-down on the results line.
+  // the source as a segmented control, and for the Bible a scope bar under it (All · OT · NT · this book), as
+  // UISearchController shows scope buttons.
   import { onMount } from 'svelte'
-  import { Search as SearchIcon, X, ChevronDown } from '@lucide/svelte'
+  import { Search as SearchIcon, X } from '@lucide/svelte'
   import Segmented from '../ui/Segmented.svelte'
-  import Menu from '../ui/Menu.svelte'
   import Empty from '../ui/Empty.svelte'
   import { db } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
@@ -49,6 +49,8 @@
 
   const book = reader.current.book
   const scopeName = (s: Scope) => (s === 'all' ? 'All Books' : s === 'old' ? 'Old Testament' : s === 'new' ? 'New Testament' : getBook(book).name)
+  /** A segment's label: a quarter of the bar fits "Romans" but not "1 Thessalonians". */
+  const scopeLabel = (s: Scope) => (s === 'all' ? 'All' : s === 'old' ? 'OT' : s === 'new' ? 'NT' : getBook(book).name.length <= 9 ? getBook(book).name : getBook(book).short)
   const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -146,15 +148,11 @@
     </div>
     <div class="controls">
       <Segmented options={(reader.hasStudy ? ['bible', 'mine', 'study'] : ['bible', 'mine']) as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
+      {#if source === 'bible'}
+        <Segmented options={['all', 'old', 'new', 'book'] as Scope[]} value={scope} label={scopeLabel} name={scopeName} onchange={(s) => (scope = s)} />
+      {/if}
     </div>
   </header>
-
-  {#snippet scopeMenu()}
-    <!-- Narrowing to a testament or book is a refinement, so it lives on the results line rather than a second bar. -->
-    <Menu label="Search in" items={(['all', 'old', 'new', 'book'] as Scope[]).map((s) => ({ label: scopeName(s), checked: scope === s, run: () => (scope = s) }))}>
-      <span class="scope">{scope === 'all' ? 'All' : scopeName(scope)}<ChevronDown size={13} strokeWidth={2.8} /></span>
-    </Menu>
-  {/snippet}
 
   {#snippet none()}
     <Empty icon={SearchIcon} title="No Results for “{query.trim()}”" detail="Check the spelling or try a new search." />
@@ -163,7 +161,6 @@
     {#if results.kind === 'bible'}
       {@const r = results}
       {#if r.hits.length === 0}
-        <div class="summary"><span></span>{@render scopeMenu()}</div>
         {@render none()}
       {:else}
         {@const others = [...new Set(r.hits.filter((h) => !h.inCurrent).map((h) => abbreviations.get(h.otherId ?? 0)).filter(Boolean))]}
@@ -177,7 +174,6 @@
               r.shown.length ? `also searched ${r.shown.join(', ')}` : '',
             ].filter(Boolean).join(' · ')}
           </span>
-          {@render scopeMenu()}
         </div>
         {#each r.hits as h (h.verse.id)}
           <button class="hit row-press" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
@@ -243,8 +239,7 @@
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
-  .summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: var(--t-footnote); color: var(--label-2); margin: 6px 12px 0 20px; min-height: 44px; }
-  .scope { display: inline-flex; align-items: center; gap: 3px; font: var(--t-footnote); font-weight: 600; color: var(--tint); padding: 0 8px; white-space: nowrap; }
+  .summary { font: var(--t-footnote); color: var(--label-2); margin: 12px 20px 2px; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }
   .hit + .hit::before { content: ''; position: absolute; top: 0; left: 20px; right: 0; height: 0.5px; background: var(--separator); }
   .hit.row { flex-direction: row; align-items: center; gap: 12px; }
