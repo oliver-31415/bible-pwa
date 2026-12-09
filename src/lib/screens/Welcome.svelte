@@ -31,7 +31,7 @@
     display: inline-block;
     padding: 14px 28px;
     border-radius: 14px;
-    background: var(--tint);
+    background: var(--tint-fill);
     color: #fff;
     font: var(--t-headline);
   }

@@ -66,6 +66,9 @@
     chosen = next
   }
 
+  /** The New Topic field takes the keyboard as it replaces its button (still within the tap). */
+  const focusNow = (el: HTMLInputElement) => el.focus()
+
   async function addTag() {
     const name = newTag?.trim()
     if (!name) return (newTag = null)
@@ -132,6 +135,7 @@
           <button class="chip add pressable" onclick={() => (newTag = '')}><Plus size={15} strokeWidth={2.6} />New Topic</button>
         {:else}
           <input
+            use:focusNow
             class="chip input"
             bind:value={newTag}
             placeholder="Topic name"

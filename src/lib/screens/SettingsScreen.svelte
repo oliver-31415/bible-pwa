@@ -82,6 +82,8 @@
 
   const themes: ThemeMode[] = ['system', 'light', 'dark']
   const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
+  let biblePicker: ImportButton
+  let backupPicker: ImportButton
 </script>
 
 <Page title="Settings" grouped>
@@ -92,7 +94,7 @@
       </Row>
     {/if}
     {#each translations as t (t.id)}
-      <Row title={t.abbreviation} subtitle={t.name} onclick={choosable ? () => settings.update({ defaultTranslation: t.id }) : undefined}>
+      <Row title={t.abbreviation} subtitle={reader.studyIds.has(t.id) ? `${t.name} · Study notes` : t.name} onclick={choosable ? () => settings.update({ defaultTranslation: t.id }) : undefined}>
         {#snippet trailing()}
           {#if choosable && s.defaultTranslation === t.id}<Check size={20} strokeWidth={2.6} class="check" />{/if}
           <span class="more" role="presentation" onclick={(e) => e.stopPropagation()}>
@@ -103,18 +105,16 @@
         {/snippet}
       </Row>
     {/each}
-    <ImportButton onpick={(file) => nav.open({ kind: 'import', file })}>
-      <Row title="Add Bible" tinted>{#snippet leading()}<Plus size={22} strokeWidth={2.2} />{/snippet}</Row>
-    </ImportButton>
+    <Row title="Add Bible" tinted onclick={() => biblePicker.pick()}>{#snippet leading()}<Plus size={22} strokeWidth={2.2} />{/snippet}</Row>
+    <ImportButton bind:this={biblePicker} onpick={(file) => nav.open({ kind: 'import', file })} />
   </Group>
 
   <Group header="Backup" footer="{backedUp}Your topics, notes and highlights, in the same format as the Android app. Bibles aren’t included; add them again from their files.">
     <Row title="Back Up" tinted onclick={backup}>
       {#snippet leading()}<Upload size={20} strokeWidth={2} />{/snippet}
     </Row>
-    <ImportButton onpick={restore} accept=".json,application/json">
-      <Row title="Restore" tinted>{#snippet leading()}<Download size={20} strokeWidth={2} />{/snippet}</Row>
-    </ImportButton>
+    <Row title="Restore" tinted onclick={() => backupPicker.pick()}>{#snippet leading()}<Download size={20} strokeWidth={2} />{/snippet}</Row>
+    <ImportButton bind:this={backupPicker} onpick={restore} accept=".json,application/json" />
   </Group>
 
   <Group header="Appearance">

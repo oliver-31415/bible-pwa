@@ -13,7 +13,6 @@ export default defineConfig({
       // The app applies updates itself (src/lib/updates.ts): quietly, in the background, never mid-note.
       registerType: 'prompt',
       injectRegister: null,
-      includeAssets: ['icons/*.png', 'icons/icon.svg', 'fonts/*.txt'],
       manifest: {
         name: 'Bible',
         short_name: 'Bible',

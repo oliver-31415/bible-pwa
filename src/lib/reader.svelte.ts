@@ -56,6 +56,8 @@ class Reader {
   hasMaps = $state(false)
   hasArticles = $state(false)
   hasStudy = $state(false)
+  /** The Bibles that brought study notes, marked as such in Settings. */
+  studyIds = $state(new Set<number>())
 
   get translation(): Translation | null {
     const list = this.translations
@@ -92,6 +94,7 @@ class Reader {
     this.hasMaps = maps.length > 0
     this.hasArticles = essays.some((a) => /^art\d+$/.test(a.anchor))
     this.hasStudy = study.annotated.length > 0 || study.marked.length > 0
+    this.studyIds = new Set(study.annotated)
   }
 
   private saveTimer: ReturnType<typeof setTimeout> | undefined

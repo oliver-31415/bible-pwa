@@ -5,6 +5,7 @@
   // selected. Everything else opens as a sheet or a pushed screen.
   import { ChevronDown, ChevronLeft, ChevronRight, Search, NotebookPen, Ellipsis, Map, FileText, BookOpen, Type, EyeOff, Eye, Settings2, X, Highlighter, BookOpenText, ArrowLeftRight, Copy, Share, PencilLine, Eraser } from '@lucide/svelte'
   import { reader } from '../reader.svelte'
+  import { getBook } from '../data/books'
   import { nav } from '../nav.svelte'
   import { settings, HIGHLIGHTS } from '../settings.svelte'
   import { db } from '../db/client.svelte'
@@ -85,6 +86,7 @@
   }
 
   function turn(dir: number) {
+    if (animating && dir !== 0) return
     const next = index + dir
     if (dir === 0 || next < 0 || next >= chapters.length) {
       animating = true
@@ -112,6 +114,14 @@
   const pages = $derived(
     [-1, 0, 1].map((o) => ({ o, ref: chapters[index + o] as ChapterRef | undefined })).filter((p) => p.ref),
   )
+
+  /** The breadcrumb: back to the verses the sheet was on, and the sheet as it was left. */
+  function backToStudy() {
+    const last = nav.trail[nav.trail.length - 1]
+    nav.trail = nav.trail.slice(0, -1)
+    if (last.kind === 'study' && last.ref) reader.jumpTo(last.ref.book, last.ref.chapter, last.place?.verse ?? last.start, false)
+    nav.open(last)
+  }
 
   // Anything open on the page keeps the controls showing.
   const tucked = $derived(reader.chromeHidden && selection.size === 0 && !draft && !nav.sheet)
@@ -192,7 +202,7 @@
     ...(reader.hasArticles ? [{ label: 'Articles', icon: FileText, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: '@articles' } }) }] : []),
     // Chapter 1 has the Introduction link; later chapters, or every chapter with the link switched off, reach it here.
     ...(reader.introBooks.has(current.book) && (current.chapter > 1 || !settings.value.introLink)
-      ? [{ label: 'Introduction', icon: BookOpen, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: `bk${String(current.book).padStart(2, '0')}` } }) }]
+      ? [{ label: `Introduction to ${getBook(current.book).name}`, icon: BookOpen, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: `bk${String(current.book).padStart(2, '0')}` } }) }]
       : []),
     { label: 'Reading', icon: Type, run: () => nav.open({ kind: 'reading' }) },
     {
@@ -210,7 +220,8 @@
 
 <svelte:window onpointermove={move} onpointerup={up} onpointercancel={() => { if (tracking?.horizontal) turn(0); tracking = null }} />
 
-<div class="reader" bind:clientWidth={width}>
+<!-- With the study sheet open on verses, the last ones can still scroll up above it. -->
+<div class="reader" bind:clientWidth={width} style:--study-pad={nav.sheet?.kind === 'study' && nav.sheet.ref && !nav.sheet.place?.article ? '64vh' : '0px'}>
   <div class="strip" class:animating style:transform="translateX({dx}px)" onpointerdown={down}>
     <!-- Keyed by translation too, so switching Bible reloads the chapter in the new one. -->
     {#each pages as p (`${t?.id}:${p.ref!.book}:${p.ref!.chapter}`)}
@@ -251,7 +262,7 @@
 
   {#if nav.trail.length && !nav.sheet}
     <!-- After following a link out of the study sheet: back to it as it was, like iOS's "‹ App" return. -->
-    <button class="crumb pressable" onclick={() => { const last = nav.trail[nav.trail.length - 1]; nav.trail = nav.trail.slice(0, -1); nav.open(last) }}>
+    <button class="crumb pressable" onclick={backToStudy}>
       <ChevronLeft size={17} strokeWidth={2.6} />Study notes
     </button>
   {/if}
@@ -282,7 +293,7 @@
         <button class="pressable" aria-label="Copy" onclick={copy}><Copy size={20} strokeWidth={2} /></button>
         <button class="pressable" aria-label="Share" onclick={share}><Share size={20} strokeWidth={2} /></button>
       </div>
-      <button class="fab pressable" class:off={!contiguous} aria-label="Write a note" onclick={annotate}><PencilLine size={22} strokeWidth={2.2} /></button>
+      <button class="fab pressable" class:off={!contiguous} aria-disabled={!contiguous} aria-label="Write a note" onclick={annotate}><PencilLine size={22} strokeWidth={2.2} /></button>
     {/if}
   </div>
 </div>
@@ -380,7 +391,7 @@
     width: 50px;
     height: 50px;
     border-radius: 25px;
-    background: var(--tint);
+    background: var(--tint-fill);
     color: #fff;
     box-shadow: 0 6px 28px rgba(0, 0, 0, 0.16), 0 0 0 0.5px var(--separator);
     animation: rise 0.3s var(--ease-ios);

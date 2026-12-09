@@ -449,7 +449,7 @@
     inset: 0;
     padding-top: calc(var(--safe-top) + 52px);
     /* Room above the keyboard too, so a note written in place can scroll clear of it. */
-    padding-bottom: calc(var(--safe-bottom) + 120px + var(--kb, 0px));
+    padding-bottom: calc(var(--safe-bottom) + 120px + var(--kb, 0px) + var(--study-pad, 0px));
     background: var(--bg);
   }
   /* The in-place editor's Save row scrolls clear of the keyboard, which covers the bottom of this scroller. */

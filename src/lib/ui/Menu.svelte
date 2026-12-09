@@ -23,13 +23,15 @@
 
   let open = $state(false)
   let anchor: HTMLButtonElement
-  let pos = $state({ top: 0, bottom: 0, left: 0, right: 0, up: false })
+  let pos = $state({ top: 0, bottom: 0, left: 0, right: 0, up: false, room: 0 })
 
   function toggle() {
     const r = anchor.getBoundingClientRect()
     // Opens upward when it wouldn't fit below, as UIMenu does near the bottom of the screen.
     const up = r.bottom + 6 + items.length * 45 > innerHeight - 16
-    pos = { top: r.bottom + 6, bottom: innerHeight - r.top + 6, left: r.left, right: innerWidth - r.right, up }
+    // A menu taller than the room left (landscape, many Bibles) scrolls rather than running off screen.
+    const room = (up ? r.top : innerHeight - r.bottom) - 22
+    pos = { top: r.bottom + 6, bottom: innerHeight - r.top + 6, left: r.left, right: innerWidth - r.right, up, room }
     open = !open
   }
 
@@ -44,10 +46,12 @@
 
   function choose(item: MenuItem) {
     open = false
-    // Let the menu close before the action opens anything else.
-    setTimeout(item.run, 120)
+    // At once, inside the tap, so an action that raises the keyboard, shares or picks a file is still allowed to.
+    item.run()
   }
 </script>
+
+<svelte:window onkeydown={(e) => open && e.key === 'Escape' && (open = false)} />
 
 <button class="anchor pressable" bind:this={anchor} aria-label={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>
   {@render children()}
@@ -64,6 +68,7 @@
     style:left={align === 'left' ? `${pos.left}px` : undefined}
     style:right={align === 'right' ? `${pos.right}px` : undefined}
     style:transform-origin="{pos.up ? 'bottom' : 'top'} {align}"
+    style:max-height="{pos.room}px"
   >
     {#each items as item}
       <button role="menuitem" class:destructive={item.destructive} onclick={() => choose(item)}>
@@ -77,14 +82,15 @@
 
 <style>
   .anchor { display: grid; place-items: center; min-width: 44px; min-height: 44px; color: var(--tint); }
-  .veil { position: fixed; inset: 0; z-index: 60; }
+  .veil { position: fixed; inset: 0; z-index: 60; touch-action: none; }
   .menu {
     position: fixed;
     z-index: 61;
     min-width: 250px;
     max-width: calc(100vw - 32px);
     border-radius: 13px;
-    overflow: hidden;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
     background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
     -webkit-backdrop-filter: blur(40px) saturate(180%);
     backdrop-filter: blur(40px) saturate(180%);

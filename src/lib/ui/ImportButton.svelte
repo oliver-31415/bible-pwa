@@ -1,18 +1,22 @@
 <script lang="ts">
   // Opens the Files picker for a file. iOS filters strictly by `accept` and doesn't map EPUBs reliably, so Bibles are
-  // picked with no filter and the importer says if it can't read one. Fills its row, so it lines up with the table's other cells.
+  // picked with no filter and the importer says if it can't read one. With no children it's only the picker, which a
+  // table Row opens with pick(), so the row looks and presses like its neighbours.
   import type { Snippet } from 'svelte'
   let { onpick, children, row = true, accept }: {
     onpick: (file: File) => void
-    children: Snippet
+    children?: Snippet
     /** A table row (Settings); false for a free-standing button (Welcome). */
     row?: boolean
     accept?: string
   } = $props()
   let input: HTMLInputElement
+  export function pick() {
+    input.click()
+  }
 </script>
 
-<button class:picker={row} class:cell={row} class="pressable" onclick={() => input.click()}>{@render children()}</button>
+{#if children}<button class:picker={row} class:cell={row} class="pressable" onclick={pick}>{@render children()}</button>{/if}
 <input
   bind:this={input}
   type="file"

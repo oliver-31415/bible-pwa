@@ -61,6 +61,12 @@ class Nav {
     return this.titles[depth - 1] ?? 'Back'
   }
 
+  /** A popped screen's title and status-bar tone go with it, so the next screen pushed there doesn't inherit them. */
+  private forget(depth: number) {
+    delete this.titles[depth]
+    delete this.tones[depth]
+  }
+
   get top() {
     return this.stack[this.stack.length - 1]
   }
@@ -87,15 +93,19 @@ class Nav {
       this.skip++
       history.back()
     }
+    const gone = this.stack.length - 1
     if (!animated) {
       this.stack = this.stack.slice(0, -1)
+      this.forget(gone)
       return
     }
     this.popping = true
+    // As long as the layer's slide (App: .layer transition), so it isn't cut short.
     setTimeout(() => {
       this.stack = this.stack.slice(0, -1)
+      this.forget(gone)
       this.popping = false
-    }, 340)
+    }, 380)
   }
 
   /** Back to the reader, closing every screen. */
@@ -103,6 +113,7 @@ class Nav {
     const n = this.stack.length - 1
     if (n <= 0) return
     this.sheet = null
+    for (let d = 1; d <= n; d++) this.forget(d)
     this.stack = this.stack.slice(0, 1)
     this.skip++
     history.go(-n)

@@ -43,7 +43,7 @@
       <div class="label"><span>Size · {Math.round(s.textScale * 100)}%</span>{#if s.textScale !== 1}<button class="pressable tint" onclick={() => set({ textScale: 1 })}>Reset</button>{/if}</div>
       <div class="slider">
         <span class="a small">A</span>
-        <input type="range" min="0.8" max="1.6" step="0.05" value={s.textScale} style:--value="{((s.textScale - 0.8) / 0.8) * 100}%" oninput={(e) => set({ textScale: Number((e.currentTarget as HTMLInputElement).value) })} />
+        <input type="range" aria-label="Text size" aria-valuetext="{Math.round(s.textScale * 100)}%" min="0.8" max="1.6" step="0.05" value={s.textScale} style:--value="{((s.textScale - 0.8) / 0.8) * 100}%" oninput={(e) => set({ textScale: Number((e.currentTarget as HTMLInputElement).value) })} />
         <span class="a large">A</span>
       </div>
     </div>
@@ -52,7 +52,7 @@
       <div class="label">Font</div>
       <div class="fonts">
         {#each FONTS as f}
-          <button class="font pressable" class:on={s.font === f.id} onclick={() => set({ font: f.id })}>
+          <button class="font pressable" class:on={s.font === f.id} aria-pressed={s.font === f.id} onclick={() => set({ font: f.id })}>
             <span style:font-family={f.family}>Aa</span>
             <small>{f.label}</small>
           </button>
@@ -124,6 +124,7 @@
   .font.on { box-shadow: inset 0 0 0 2px var(--tint); }
   .font.on small { color: var(--tint); }
   .list { background: var(--cell); border-radius: var(--r-group); }
-  .row { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 6px 16px; font: var(--t-body); }
-  .row + .row { box-shadow: 0 -0.5px 0 var(--separator); }
+  .row { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 6px 16px; font: var(--t-body); }
+  /* Inset separators, as in every other table. */
+  .row + .row::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--separator); }
 </style>

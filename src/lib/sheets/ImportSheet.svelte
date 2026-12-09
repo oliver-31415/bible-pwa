@@ -71,8 +71,8 @@
   .strong { font-weight: 600 !important; }
   .body { padding: 8px 16px 24px; }
   .fields { background: var(--cell); border-radius: var(--r-group); overflow: hidden; }
-  label { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 48px; }
-  label + label { box-shadow: 0 -0.5px 0 var(--separator); }
+  label { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 48px; }
+  label + label::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--separator); }
   label span { width: 92px; flex: none; color: var(--label-2); }
   input { flex: 1; border: 0; outline: 0; background: transparent; font: var(--t-body); padding: 12px 0; }
   .error { color: var(--red); font: var(--t-footnote); margin: 8px 16px 0; }

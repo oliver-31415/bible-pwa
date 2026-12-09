@@ -107,11 +107,11 @@
     padding-right: 8px;
     margin-left: -4px;
   }
-  .back span { margin-left: -4px; }
+  .back span { margin-left: -4px; max-width: 112px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .small {
     position: absolute;
-    left: 90px;
-    right: 90px;
+    left: 120px;
+    right: 120px;
     text-align: center;
     font: var(--t-headline);
     white-space: nowrap;

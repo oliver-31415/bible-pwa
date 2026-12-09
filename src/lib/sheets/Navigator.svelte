@@ -4,6 +4,7 @@
   import { ChevronLeft, Search, X, History } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
   import Toggle from '../ui/Toggle.svelte'
+  import Empty from '../ui/Empty.svelte'
   import { reader } from '../reader.svelte'
   import { settings } from '../settings.svelte'
   import { nav } from '../nav.svelte'
@@ -139,12 +140,13 @@
             {/each}
           </div>
         {/if}
+        {#if query.trim() && !parsed && !shown.length}<Empty icon={Search} title="No Books for “{query.trim()}”" detail="Type a book’s name, or a reference such as jn 3:16." />{/if}
         {#each [['Old Testament', ot], ['New Testament', nt]] as [heading, list]}
           {#if (list as typeof BOOKS[number][]).length}
             <h3>{heading}</h3>
             <div class="grid books">
               {#each list as typeof BOOKS[number][] as b (b.number)}
-                <button class="tile pressable" class:current={b.number === current.book} onclick={() => chooseBook(b.number)}>{b.short}</button>
+                <button class="tile pressable" class:current={b.number === current.book} aria-label={b.name} aria-current={b.number === current.book ? 'page' : undefined} onclick={() => chooseBook(b.number)}>{b.short}</button>
               {/each}
             </div>
           {/if}
@@ -153,7 +155,7 @@
         {@const book = stage.book}
         <div class="grid numbers">
           {#each byBook.get(book) ?? [] as c}
-            <button class="tile pressable" class:current={book === current.book && c === current.chapter} onclick={() => chooseChapter(book, c)}>{c}</button>
+            <button class="tile pressable" class:current={book === current.book && c === current.chapter} aria-current={book === current.book && c === current.chapter ? 'page' : undefined} onclick={() => chooseChapter(book, c)}>{c}</button>
           {/each}
         </div>
       {:else}
@@ -201,7 +203,7 @@
     margin-bottom: 12px;
     padding: 14px 16px;
     border-radius: 14px;
-    background: var(--tint);
+    background: var(--tint-fill);
     color: #fff;
     font: var(--t-headline);
     text-align: left;

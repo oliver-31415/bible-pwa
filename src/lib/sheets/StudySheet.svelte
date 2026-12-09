@@ -22,6 +22,10 @@
 
   // Turning the page with the sheet open on verses re-points the request in place (see Reader.turn).
   const ref = $derived(request.ref)
+  // Rotating changes whether the sheet leaves the verse showing above it.
+  let vw = $state(innerWidth)
+  let vh = $state(innerHeight)
+  const portrait = $derived(vh > vw)
   const place: StudyPlace = request.place ?? {}
 
   type Tab = 'notes' | 'crossrefs' | 'footnotes'
@@ -91,7 +95,16 @@
       Promise.all([db.articleTitles('art'), db.articleTitles('sbcht')]).then(([e, c]) => {
         contents = { essays: e.filter((x) => /^art\d+$/.test(x.anchor)), charts: c.filter((x) => x.title.trim()) }
       })
-    } else if (a !== 'maps' && !a.startsWith('map')) db.article(a).then((x) => (article = x))
+    } else if (a !== 'maps' && !a.startsWith('map')) {
+      db.article(a).then(async (x) => {
+        article = x
+        // Back from a link: the article opens where it was left.
+        if (a === place.article && place.articleScroll && scroller) {
+          await tick()
+          scroller.scrollTop = place.articleScroll
+        }
+      })
+    }
   })
 
   const crossRefs = $derived(data?.marks.filter((m) => m.kind === CROSS_REFERENCE) ?? [])
@@ -134,7 +147,8 @@
 
   /** Where the sheet is, so swiping back after a link returns here. */
   function here(): StudyPlace {
-    return { article: anchor, notesScroll: anchor ? 0 : scroller?.scrollTop ?? 0, tab: shownTab, verse: stepped }
+    const top = scroller?.scrollTop ?? 0
+    return { article: anchor, notesScroll: anchor ? 0 : top, articleScroll: anchor ? top : 0, tab: shownTab, verse: stepped }
   }
 
   function onLink(href: string) {
@@ -144,7 +158,9 @@
     // Links take you there; the breadcrumb brings you back to this sheet as it was.
     nav.trail = [...nav.trail, { ...request, place: here() }]
     reader.jumpTo(v.book, v.chapter, v.verse, false)
-    sheet.dismiss()
+    // Opened over Search or the Study library: the verse is in the reader, so go there.
+    if (nav.stack.length > 1) nav.home()
+    else sheet.dismiss()
   }
 
   function step(to: number) {
@@ -192,6 +208,8 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={vw} bind:innerHeight={vh} />
+
 <Sheet
   bind:this={sheet}
   bind:scroller
@@ -199,7 +217,7 @@
   full={anchor != null}
   keepHeight={anchor == null}
   dim={anchor != null || !ref || nav.stack.length > 1}
-  maxHeight={anchor == null && ref && innerHeight > innerWidth ? '64%' : undefined}
+  maxHeight={anchor == null && ref && portrait ? '64%' : undefined}
 >
   {#snippet header()}
     <div class="head">
@@ -277,7 +295,7 @@
     {:else if anchor === 'maps'}
       <div class="list">
         {#each maps as m, i (m.anchor)}
-          <button class="item pressable" onclick={() => openArticle(m.anchor)}>
+          <button class="item row-press" onclick={() => openArticle(m.anchor)}>
             <span class="no">{i + 1}</span>{m.title.replace(/^Map \d+:\s*/, '')}
           </button>
         {/each}
@@ -296,7 +314,7 @@
             {#if a.anchor.startsWith('sbcht') && (!prev || 'label' in prev || !prev.anchor.startsWith('sbcht') || bookOf(prev) !== bookOf(a))}
               <h3 class:first={i === 0}>Charts · {bookOf(a) ? getBook(bookOf(a)).name : ''}</h3>
             {/if}
-            <button class="item pressable" onclick={() => openArticle(a.anchor)}>{a.title}</button>
+            <button class="item row-press" onclick={() => openArticle(a.anchor)}>{a.title}</button>
           {/if}
         {/each}
       </div>
@@ -352,8 +370,9 @@
   .peek p { margin: 0; padding-left: 14px; box-shadow: inset 2px 0 0 var(--separator-opaque); font-size: 17px; line-height: 1.5; }
   .peek button { display: block; margin: 6px 0 0 auto; font: var(--t-subhead); }
   .list { display: flex; flex-direction: column; }
-  .item { display: flex; align-items: baseline; text-align: left; padding: 12px 0; font: var(--t-body); }
-  .item + .item { box-shadow: 0 -0.5px 0 var(--separator); }
+  /* List rows press like table cells, the highlight running to the sheet's edges. */
+  .item { position: relative; display: flex; align-items: baseline; width: calc(100% + 40px); margin: 0 -20px; text-align: left; padding: 12px 20px; font: var(--t-body); }
+  .item + .item::before { content: ''; position: absolute; top: 0; left: 20px; right: 0; height: 0.5px; background: var(--separator); }
   .no { width: 32px; flex: none; font: var(--t-subhead); color: var(--label-2); }
   .make { display: block; margin-bottom: 14px; padding: 10px 16px; border-radius: 12px; background: var(--fill-3); color: var(--tint); font: var(--t-headline); }
   .article h4 { font: var(--t-headline); margin: 24px 0 0; }

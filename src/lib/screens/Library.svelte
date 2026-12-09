@@ -2,7 +2,8 @@
   // "Study": the owner's topics, notes and highlights, and the study Bible's topical index, under a segmented
   // control. "+" makes a new topic or a new note on its own, depending on the tab.
   import { onMount } from 'svelte'
-  import { Plus, Search as SearchIcon, X, ChevronRight } from '@lucide/svelte'
+  import { Plus, Search as SearchIcon, X, ChevronRight, Tag as TagIcon, NotebookPen, Highlighter } from '@lucide/svelte'
+  import Empty from '../ui/Empty.svelte'
   import Page from '../ui/Page.svelte'
   import Segmented from '../ui/Segmented.svelte'
   import NoteEditor from '../ui/NoteEditor.svelte'
@@ -112,7 +113,7 @@
 
   {#if tab === 'topics'}
     {#if topics && topics.length === 0}
-      <div class="empty"><h3>No topics yet</h3><p>Select verses in the reader and add them to a topic, or tap + to start one.</p></div>
+      <Empty icon={TagIcon} title="No Topics Yet" detail="Select verses in the reader and add them to a topic, or tap + to start one." />
     {:else if topics}
       <div class="group">
         {#each topics as t (t.id)}
@@ -136,7 +137,7 @@
         </div>
       {/if}
       {#if notes && notes.length === 0 && !writing}
-        <div class="empty"><h3>No notes yet</h3><p>Write one here, or select verses in the reader to write on them.</p></div>
+        <Empty icon={NotebookPen} title="No Notes Yet" detail="Write one here, or select verses in the reader to write on them." />
       {/if}
       {#each notes ?? [] as p (p.passage.id)}
         <PassageCard {p} noteFirst onopen={open} />
@@ -144,7 +145,7 @@
     </div>
   {:else if tab === 'highlights'}
     {#if highlights && highlights.length === 0}
-      <div class="empty"><h3>No highlights yet</h3><p>Select verses in the reader to highlight them.</p></div>
+      <Empty icon={Highlighter} title="No Highlights Yet" detail="Select verses in the reader to highlight them." />
     {:else}
       {#if used.length >= 2}
         <!-- A colour filter only helps once there's more than one colour. -->
@@ -175,6 +176,7 @@
       <input bind:value={query} placeholder="Find a subject, e.g. Grace" autocomplete="off" />
       {#if query}<button class="clear" aria-label="Clear" onclick={() => (query = '')}><X size={14} strokeWidth={3} /></button>{/if}
     </div>
+    {#if index && !shownIndex.length}<Empty icon={SearchIcon} title="No Subjects for “{query.trim()}”" detail="Try another word, or search the study notes." />{/if}
     <div class="group">
       {#each shownIndex as a (a.anchor)}
         {@const s = indexSubject(a.title)}
@@ -236,9 +238,6 @@
   .text { font-size: 16px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .cards { display: flex; flex-direction: column; gap: 10px; padding: 0 16px; }
   .card.new { background: var(--cell); border-radius: var(--r-card); padding: 14px; }
-  .empty { text-align: center; padding: 60px 32px; color: var(--label-2); }
-  .empty h3 { font: var(--t-title3); color: var(--label); margin: 0 0 6px; }
-  .empty p { font: var(--t-subhead); margin: 0; }
   .filters { display: flex; gap: 8px; padding: 0 16px 12px; }
   .pill { height: 32px; min-width: 44px; padding: 0 14px; border-radius: 16px; background: var(--fill-3); font: 500 15px/20px var(--font-ui); }
   .pill.on { background: color-mix(in srgb, var(--tint) 24%, transparent); color: var(--tint); }

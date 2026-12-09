@@ -6,6 +6,7 @@
   import { Search as SearchIcon, X, ChevronDown } from '@lucide/svelte'
   import Segmented from '../ui/Segmented.svelte'
   import Menu from '../ui/Menu.svelte'
+  import Empty from '../ui/Empty.svelte'
   import { db } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
   import { reader } from '../reader.svelte'
@@ -40,6 +41,7 @@
   }
 
   onMount(() => {
+    nav.titles[nav.stack.length - 1] = 'Search'
     // The Search button primed the keyboard, so focus can move here at once; a timer would lose it on iOS.
     field?.focus({ preventScroll: true })
     vocabulary()
@@ -143,7 +145,7 @@
       <button class="cancel pressable" onclick={() => nav.pop()}>Cancel</button>
     </div>
     <div class="controls">
-      <Segmented options={['bible', 'mine', 'study'] as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
+      <Segmented options={(reader.hasStudy ? ['bible', 'mine', 'study'] : ['bible', 'mine']) as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
     </div>
   </header>
 
@@ -155,11 +157,7 @@
   {/snippet}
 
   {#snippet none()}
-    <div class="none">
-      <SearchIcon size={48} strokeWidth={1.6} />
-      <h3>No Results for “{query.trim()}”</h3>
-      <p>Check the spelling or try a new search.</p>
-    </div>
+    <Empty icon={SearchIcon} title="No Results for “{query.trim()}”" detail="Check the spelling or try a new search." />
   {/snippet}
   <div class="results scroll" onscroll={() => field?.blur()}>
     {#if results.kind === 'bible'}
@@ -247,9 +245,6 @@
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
   .summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: var(--t-footnote); color: var(--label-2); margin: 6px 12px 0 20px; min-height: 44px; }
   .scope { display: inline-flex; align-items: center; gap: 3px; font: var(--t-footnote); font-weight: 600; color: var(--tint); padding: 0 8px; white-space: nowrap; }
-  .none { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 90px; padding: 0 32px; text-align: center; color: var(--label-3); }
-  .none h3 { font: var(--t-title3); color: var(--label); margin: 8px 0 0; }
-  .none p { font: var(--t-subhead); color: var(--label-2); margin: 0; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }
   .hit + .hit::before { content: ''; position: absolute; top: 0; left: 20px; right: 0; height: 0.5px; background: var(--separator); }
   .hit.row { flex-direction: row; align-items: center; gap: 12px; }

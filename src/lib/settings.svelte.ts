@@ -124,6 +124,13 @@ class SettingsStore {
     return dark ? hexFromArgb(Hct.from(hct.hue, Math.max(hct.chroma, 48), 62).toInt()) : hexFromArgb(Hct.from(hct.hue, Math.max(hct.chroma, 36), 40).toInt())
   }
 
+  /** A fill under white text or glyphs: in dark mode a deeper tone than the tint, so white still reads on it. */
+  tintFill(dark = this.dark) {
+    if (!dark) return this.tint(false)
+    const hct = Hct.fromInt(argbFromHex(this.value.accent))
+    return hexFromArgb(Hct.from(hct.hue, Math.max(hct.chroma, 48), 48).toInt())
+  }
+
   readingFamily() {
     return FONTS.find((f) => f.id === this.value.font)?.family ?? FONTS[1].family
   }
@@ -141,6 +148,7 @@ export function applyTheme() {
     root.toggleAttribute('data-paper', s.paper)
     root.toggleAttribute('data-black', s.pureBlack)
     root.style.setProperty('--tint', settings.tint(dark))
+    root.style.setProperty('--tint-fill', settings.tintFill(dark))
     root.style.setProperty('--font-reading', settings.readingFamily())
   })
 }
@@ -155,6 +163,8 @@ export type StatusTone = 'bar' | 'bg' | 'grouped'
 export function setStatusBar(tone: StatusTone, dimmed: boolean) {
   const css = getComputedStyle(document.documentElement)
   let color = css.getPropertyValue({ bar: '--bar-solid', bg: '--bg', grouped: '--bg-grouped' }[tone]).trim()
+  // In landscape the page beside the app's safe-area insets shows too; it matches the screen rather than banding.
+  document.body.style.background = css.getPropertyValue(tone === 'grouped' ? '--bg-grouped' : '--bg').trim()
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1]
   if (dimmed && hex) {
     const alpha = Number(/([\d.]+)\s*\)\s*$/.exec(css.getPropertyValue('--scrim'))?.[1] ?? 0)

@@ -40,6 +40,8 @@
   let dragging = $state(false)
   let panel: HTMLDivElement
   let tallest = $state(0)
+  /** Content scrolled under the header: it gets its hairline, as a navigation bar does. */
+  let edge = $state(false)
 
   onMount(() => {
     requestAnimationFrame(() => (shown = true))
@@ -105,22 +107,31 @@
     else drag = 0
   }
 
+  // A pointer only becomes a drag after 6 px down, so tapping Cancel or a tab doesn't nudge the sheet.
+  let pending: number | null = null
   function down(e: PointerEvent, content: boolean) {
     if ((e.pointerType === 'mouse' && e.button !== 0) || ownsDrag(e.target)) return
     if (content && (e.pointerType !== 'mouse' || (scroller?.scrollTop ?? 0) > 0)) return
-    begin(e.clientY, e.timeStamp)
+    pending = e.clientY
   }
   function move(e: PointerEvent) {
-    if (dragging && !touching) follow(e.clientY, e.timeStamp)
+    if (touching) return
+    if (pending != null && e.clientY - pending >= 6) {
+      begin(pending, e.timeStamp)
+      pending = null
+    }
+    if (dragging) follow(e.clientY, e.timeStamp)
   }
   // A cancelled pointer (iOS took the gesture) snaps back rather than counting as a release.
   function cancel() {
+    pending = null
     if (touching) return
     dragging = false
     drag = 0
   }
 
   let touching = false
+  let touchStartX = 0
   let touchStartY = 0
   let atTop = false
   /** Controls that move with the finger themselves: a slider, a field, a zoomed map. */
@@ -129,6 +140,7 @@
   function touchStart(e: TouchEvent) {
     if (ownsDrag(e.target)) return
     touching = true
+    touchStartX = e.touches[0].clientX
     touchStartY = e.touches[0].clientY
     atTop = (scroller?.scrollTop ?? 0) <= 0
   }
@@ -136,6 +148,8 @@
     if (!touching) return
     const y = e.touches[0].clientY
     if (!dragging) {
+      // A sideways swipe (the recent places, a map) belongs to what's under the finger.
+      if (Math.abs(e.touches[0].clientX - touchStartX) > Math.abs(y - touchStartY)) return void (touching = false)
       if (!atTop || y - touchStartY < 6 || (scroller?.scrollTop ?? 0) > 0) return
       begin(touchStartY, e.timeStamp)
     }
@@ -146,29 +160,37 @@
     touching = false
     release()
   }
+  // iOS took the touch (a banner, a system gesture): snap back rather than treat it as a release.
+  function touchCancel() {
+    touching = false
+    dragging = false
+    drag = 0
+  }
 
   onMount(() => {
     const el = scroller!
     el.addEventListener('touchstart', touchStart, { passive: true })
     el.addEventListener('touchmove', touchMove, { passive: false })
     el.addEventListener('touchend', touchEnd)
-    el.addEventListener('touchcancel', touchEnd)
+    el.addEventListener('touchcancel', touchCancel)
     return () => {
       el.removeEventListener('touchstart', touchStart)
       el.removeEventListener('touchmove', touchMove)
       el.removeEventListener('touchend', touchEnd)
-      el.removeEventListener('touchcancel', touchEnd)
+      el.removeEventListener('touchcancel', touchCancel)
     }
   })
 </script>
 
-<svelte:window onpointermove={move} onpointerup={() => !touching && release()} onpointercancel={cancel} onkeydown={(e) => e.key === 'Escape' && !nav.alert && leave()} />
+<svelte:window onpointermove={move} onpointerup={() => { pending = null; if (!touching) release() }} onpointercancel={cancel} onkeydown={(e) => e.key === 'Escape' && !nav.alert && leave()} />
 
-<div class="scrim" class:shown class:clear={!dim} style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={leave} aria-hidden="true"></div>
+<!-- A dimmed sheet's scrim is VoiceOver's way out, as UIKit's dimming view offers "Dismiss". -->
+<div class="scrim" class:shown class:clear={!dim} style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={leave} role={dim ? 'button' : undefined} aria-label={dim ? 'Dismiss' : undefined} aria-hidden={dim ? undefined : 'true'} tabindex="-1" onkeydown={() => {}}></div>
 <div
   class="sheet"
   class:shown
   class:dragging
+  class:closing
   class:full
   bind:this={panel}
   role="dialog"
@@ -177,11 +199,11 @@
   style:max-height={maxHeight}
   style:min-height={keepHeight && tallest ? `min(${tallest}px, ${maxHeight ?? '100%'})` : undefined}
 >
-  <div class="head" onpointerdown={(e) => down(e, false)}>
+  <div class="head" class:edge onpointerdown={(e) => down(e, false)}>
     <div class="grabber"></div>
     {@render header?.()}
   </div>
-  <div class="body scroll" bind:this={scroller} onpointerdown={(e) => down(e, true)}>
+  <div class="body scroll" bind:this={scroller} onpointerdown={(e) => down(e, true)} onscroll={() => (edge = (scroller?.scrollTop ?? 0) > 0)}>
     {@render children()}
   </div>
 </div>
@@ -218,7 +240,10 @@
   :global([data-theme='dark']) .sheet { --cell: #2c2c2e; }
   :global([data-theme='dark'][data-paper]) .sheet { --cell: #322b21; }
   .sheet.dragging { transition: none; }
-  .head { flex: none; touch-action: none; padding-top: 6px; }
+  /* Dismissing is quicker than presenting, as in UIKit, and done before dismiss() unmounts the sheet. */
+  .sheet.closing { transition-duration: 0.3s; }
+  .head { flex: none; touch-action: none; padding-top: 6px; position: relative; z-index: 1; transition: box-shadow 0.2s; }
+  .head.edge { box-shadow: 0 0.5px 0 var(--separator); }
   .grabber {
     width: 36px;
     height: 5px;
