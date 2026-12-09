@@ -108,7 +108,7 @@
   }
 </script>
 
-<Page grouped title={tag?.name ?? ''} subtitle="{passages.length} passage{passages.length === 1 ? '' : 's'}">
+<Page grouped title={tag?.name ?? ''} subtitle={passages.length ? `${passages.length} passage${passages.length === 1 ? '' : 's'}` : undefined}>
   {#snippet actions()}
     <button class="icon pressable" aria-label="Share topic" disabled={!passages.length} onclick={share}><Share size={21} strokeWidth={2} /></button>
     <button class="icon pressable" aria-label="Add verse" onclick={() => { primeKeyboard(); adding = true }}><Plus size={25} strokeWidth={2.2} /></button>
@@ -129,7 +129,7 @@
       <Segmented options={['bible', 'newest'] as const} value={sort} label={(s) => (s === 'bible' ? 'Bible Order' : 'Newest')} onchange={(s) => (sort = s)} />
     {/if}
     {#if passages.length === 0}
-      <div class="empty"><h3>No verses yet</h3><p>Tap + to add one, or select verses in the reader and choose this topic.</p></div>
+      <div class="empty"><h3>No passages yet</h3><p>Tap + to add one, or select verses in the reader and choose this topic.</p></div>
     {/if}
     {#each sorted as p (p.passage.id)}
       <PassageCard
@@ -148,7 +148,7 @@
 {#if editing && tag}<TopicDialog {tag} onclose={() => (editing = false)} />{/if}
 
 {#if adding}
-  <FormSheet title="Add Verse" confirm="Add" canConfirm={!!parsed} onconfirm={addVerse} onclose={() => (adding = false)}>
+  <FormSheet title="Add Verse" confirm="Add" canConfirm={!!parsed} onconfirm={addVerse} onclose={() => (adding = false)} dirty={() => !!refText.trim() || !!note.trim()}>
     <!-- svelte-ignore a11y_autofocus -->
     <input class="field" bind:value={refText} placeholder="e.g. rom 8:28-30" autofocus autocomplete="off" autocapitalize="off" />
     <p class="hint">{parsed ? reference(parsed.book, parsed.chapter, parsed.verse ?? 1, parsed.verseEnd ?? parsed.verse ?? 1) : refText.trim() ? 'Not a reference yet' : 'Book, chapter and verse'}</p>

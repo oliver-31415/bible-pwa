@@ -47,6 +47,8 @@ class Reader {
   chapters = $state<ChapterRef[]>([])
   current = $state<ChapterRef>({ book: 43, chapter: 1 })
   visibleVerse = $state(1)
+  /** Reading down tucks the bar away and shrinks the chapter capsule, as Books does; scrolling up brings them back. */
+  chromeHidden = $state(false)
   target = $state<Target | null>(null)
   recents = $state<Place[]>(read(RECENTS, []))
   /** Study data on hand: books with introductions, maps, essays, and whether any notes or marks exist. */
@@ -108,6 +110,7 @@ class Reader {
     if (ref.book === this.current.book && ref.chapter === this.current.chapter) return
     this.current = ref
     this.visibleVerse = 1
+    this.chromeHidden = false
     this.persist()
   }
 

@@ -60,7 +60,6 @@
   )
 
   const tags = $derived(p.tags.filter((t) => t.id !== hideTagId))
-  const scripture = $derived(verses.map((v) => (verses.length > 1 ? `${v.verse} ` : '') + v.text.replace(/\n/g, ' ')).join(' '))
 </script>
 
 <article class="card" class:free>
@@ -77,8 +76,11 @@
       </div>
     {/if}
   {/if}
-  {#if scripture}
-    <p class="scripture reading" class:short={noteFirst} role="presentation" onclick={() => !free && onopen(range.book, range.chapter, range.verseStart)}>{scripture}</p>
+  {#if verses.length}
+    <!-- Verse numbers small and raised in the UI face, as in the reader, so they don't read as part of the text. -->
+    <p class="scripture reading" class:short={noteFirst} role="presentation" onclick={() => !free && onopen(range.book, range.chapter, range.verseStart)}>
+      {#each verses as v}{#if verses.length > 1}<sup>{v.verse}</sup>{' '}{/if}{v.text.replace(/\n/g, ' ')}{' '}{/each}
+    </p>
   {/if}
   {#if !noteFirst}
     {#if editing}
@@ -107,6 +109,7 @@
   .note { font: var(--t-body); line-height: 23px; padding-right: 8px; }
   .note.small { font: var(--t-subhead); line-height: 21px; color: var(--label-2); }
   .scripture { margin: 0; padding-right: 8px; font-size: 17px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
+  .scripture sup { font: 500 0.6em/1 var(--font-ui); color: var(--label-2); }
   .scripture.short { font-size: 15px; color: var(--label-2); -webkit-line-clamp: 3; }
   .topics { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .topic { display: inline-flex; align-items: center; gap: 6px; font: 500 14px/20px var(--font-ui); color: var(--label-2); }

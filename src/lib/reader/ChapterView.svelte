@@ -90,7 +90,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { db, onChange } from '../db/client.svelte'
   import { settings, highlightFill, tagColor, SPACING, MARGINS } from '../settings.svelte'
   import { reader } from '../reader.svelte'
@@ -173,10 +173,12 @@
   })
   const draftRange = $derived(draft && !matched ? draft : null)
   $effect(() => {
-    if (draft && matched) {
-      editingId = matched.passage.id
-      ondraftdone()
-    }
+    if (!draft || !matched) return
+    const exact = matched.passage.verseStart === draft[0] && matched.passage.verseEnd === draft[1]
+    // Inside a wider passage, the sheet offers the choice: that passage's note, or one on these verses alone.
+    if (exact) editingId = matched.passage.id
+    else untrack(() => nav.open({ kind: 'annotate', book, chapter, start: draft![0], end: draft![1], focusNote: true }))
+    ondraftdone()
   })
 
   const s = $derived(settings.value)
@@ -298,10 +300,27 @@
   })
 
   let raf = 0
+  let lastTop = 0
+  let travel = 0
+  // Only the reader's own scrolling (a finger, its momentum, a wheel) tucks the bar, not restoring a place or a jump.
+  let touchedAt = -Infinity
+  const touched = () => (touchedAt = performance.now())
+  function followChrome() {
+    const top = scroller.scrollTop
+    const dy = top - lastTop
+    lastTop = top
+    // Travel builds in one direction and resets when it turns, so a wobble doesn't flicker the bar.
+    travel = Math.sign(dy) === Math.sign(travel) ? travel + dy : dy
+    const nearEnd = scroller.scrollHeight - scroller.clientHeight - top < 40
+    if (top < 80 || nearEnd || travel < -8) reader.chromeHidden = false
+    else if (travel > 24 && performance.now() - touchedAt < 2000) reader.chromeHidden = true
+  }
+
   function onScroll() {
     // A flick can end without further pointer moves; scrolling must never turn into a long press.
     clearTimeout(pressTimer)
     if (!isCurrent) return
+    followChrome()
     cancelAnimationFrame(raf)
     raf = requestAnimationFrame(() => {
       const top = scroller.getBoundingClientRect().top + topInset() + 4
@@ -322,6 +341,10 @@
   class="chapter scroll"
   bind:this={scroller}
   onscroll={onScroll}
+  ontouchstart={touched}
+  ontouchmove={touched}
+  ontouchend={touched}
+  onwheel={touched}
   style:--size="{fontSize}px"
   style:--leading={SPACING[s.spacing].factor}
   style:--margin="{MARGINS[s.margins].px}px"
@@ -357,6 +380,7 @@
           style:background={fill === 'select' ? 'var(--select)' : fill != null ? highlightFill(fill) : undefined}
           role="button"
           tabindex="-1"
+          aria-pressed={fill === 'select'}
           onpointerdown={(e) => pointerDown(e, v)}
           onpointermove={pointerMove}
           onpointerup={() => clearTimeout(pressTimer)}
@@ -366,7 +390,7 @@
         >
           {#each splitVerse(row.verse, row.inner, s.footnoteMarkers ? footnotes.get(v) ?? [] : []) as piece, k}
             {#if k > 0}<h3 class="heading inner">{row.inner[k - 1].text}</h3>{/if}
-            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{bit.text}{/if}{/each}</p>
+            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" aria-label="Footnote {bit.text}" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{bit.text}{/if}{/each}</p>
           {/each}
         </div>
       </div>
@@ -396,7 +420,7 @@
               />
             {:else}
               <!-- Tapping a passage's notes edits the note right here. -->
-              <div class="note-text" role="button" tabindex="0" onclick={() => (editingId = p.passage.id)} onkeydown={() => {}}>
+              <div class="note-text" role="button" tabindex="0" aria-label={p.passage.note.trim() ? undefined : 'Add a note'} onclick={() => (editingId = p.passage.id)} onkeydown={() => {}}>
                 {#if p.passage.note.trim()}<LinkedNote text={p.passage.note} links={s.noteLinks} onopen={openReference} />{/if}
               </div>
             {/if}
@@ -428,6 +452,8 @@
     padding-bottom: calc(var(--safe-bottom) + 120px + var(--kb, 0px));
     background: var(--bg);
   }
+  /* The in-place editor's Save row scrolls clear of the keyboard, which covers the bottom of this scroller. */
+  .chapter :global(.editor) { scroll-margin-bottom: calc(var(--kb, 0px) + 12px); }
   .opening {
     display: flex;
     flex-direction: column;

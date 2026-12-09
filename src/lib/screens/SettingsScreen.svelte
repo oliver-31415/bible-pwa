@@ -137,9 +137,9 @@
 
 <style>
   :global(.check) { color: var(--tint); }
-  .more { display: contents; }
+  .more { display: grid; place-items: center; }
   .cell { position: relative; display: flex; align-items: center; background: var(--cell); }
-  .padded::before, .colours::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--separator); }
+  .colours::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--separator); }
   .padded { padding: 10px 16px; display: block; }
   .colours { justify-content: space-between; padding: 12px 16px; }
   .swatch { width: 30px; height: 30px; border-radius: 50%; }

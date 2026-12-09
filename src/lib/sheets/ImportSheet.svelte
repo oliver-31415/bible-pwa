@@ -75,7 +75,7 @@
   label + label { box-shadow: 0 -0.5px 0 var(--separator); }
   label span { width: 92px; flex: none; color: var(--label-2); }
   input { flex: 1; border: 0; outline: 0; background: transparent; font: var(--t-body); padding: 12px 0; }
-  .error { color: #ff3b30; font: var(--t-footnote); margin: 8px 16px 0; }
+  .error { color: var(--red); font: var(--t-footnote); margin: 8px 16px 0; }
   .small { font: var(--t-footnote); margin: 10px 16px 0; }
   .progress p { margin: 0 0 10px; }
   .track { height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; }

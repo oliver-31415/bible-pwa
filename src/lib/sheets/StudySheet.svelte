@@ -3,8 +3,8 @@
   // and translation footnotes, as tabs under a pinned title with ‹ › to step verse by verse. Links open articles in
   // place (with a back stack) or jump to verses; a cross-reference peeks at its verse first. The same sheet shows
   // maps, the articles list, book introductions and index entries.
-  import { onMount, tick } from 'svelte'
-  import { ChevronLeft, ChevronRight } from '@lucide/svelte'
+  import { onMount, tick, untrack } from 'svelte'
+  import { ChevronLeft, ChevronRight, X } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
   import Segmented from '../ui/Segmented.svelte'
   import MapPager from './MapPager.svelte'
@@ -20,7 +20,8 @@
   let sheet: Sheet
   let scroller = $state<HTMLDivElement>()
 
-  const ref = request.ref
+  // Turning the page with the sheet open on verses re-points the request in place (see Reader.turn).
+  const ref = $derived(request.ref)
   const place: StudyPlace = request.place ?? {}
 
   type Tab = 'notes' | 'crossrefs' | 'footnotes'
@@ -61,9 +62,19 @@
   })
 
   onMount(async () => {
-    if (ref && reader.translation) verses = await db.verseNumbers(reader.translation.id, ref.book, ref.chapter)
     await tick()
     if (scroller && place.notesScroll && !anchor) scroller.scrollTop = place.notesScroll
+  })
+
+  let shownRef = ref
+  $effect(() => {
+    const r = ref
+    if (r && reader.translation) db.verseNumbers(reader.translation.id, r.book, r.chapter).then((v) => (verses = v))
+    if (r !== untrack(() => shownRef)) {
+      shownRef = r
+      stepped = null
+      if (scroller) scroller.scrollTop = 0
+    }
   })
 
   $effect(() => {
@@ -103,6 +114,17 @@
   }
 
   const back = $derived(history.length > 0 || (anchor != null && ref != null))
+  /** Back names the place it returns to, as on pushed screens; long names become "Back". */
+  const backLabel = $derived.by(() => {
+    const prev = history[history.length - 1] as string | undefined
+    const name =
+      prev == null ? (ref ? reference(ref.book, ref.chapter, start, end) : '')
+      : prev === 'maps' ? 'Maps'
+      : prev === '@articles' ? 'Articles'
+      : prev.startsWith('conc') ? 'Index'
+      : ''
+    return name && name.length <= 14 ? name : 'Back'
+  })
   function goBack() {
     if (history.length) {
       anchor = history[history.length - 1]
@@ -176,19 +198,24 @@
   {onclose}
   full={anchor != null}
   keepHeight={anchor == null}
-  dim={anchor != null || !ref}
+  dim={anchor != null || !ref || nav.stack.length > 1}
   maxHeight={anchor == null && ref && innerHeight > innerWidth ? '64%' : undefined}
 >
   {#snippet header()}
     <div class="head">
-      <div class="title-row">
+      <div class="title-row" class:nested={back && anchor}>
         {#if back && anchor}
-          <button class="back pressable" aria-label="Back" onclick={goBack}><ChevronLeft size={28} strokeWidth={2.2} /></button>
+          <button class="back pressable" onclick={goBack}><ChevronLeft size={28} strokeWidth={2.2} /><span>{backLabel}</span></button>
         {/if}
         <h2>{title}</h2>
+        {#if back && anchor}<span class="balance"></span>{/if}
         {#if !anchor && ref && start === end && at >= 0 && verses.length > 1}
           <button class="arrow pressable" aria-label="Previous verse" disabled={at <= 0} onclick={() => step(verses[at - 1])}><ChevronLeft size={24} strokeWidth={2.2} /></button>
           <button class="arrow pressable" aria-label="Next verse" disabled={at >= verses.length - 1} onclick={() => step(verses[at + 1])}><ChevronRight size={24} strokeWidth={2.2} /></button>
+        {/if}
+        {#if !anchor}
+          <!-- Undimmed over the page, the sheet can't be closed by tapping outside, so it carries a close button. -->
+          <button class="close" aria-label="Close" onclick={() => sheet.dismiss()}><X size={16} strokeWidth={3} /></button>
         {/if}
       </div>
       {#if !anchor && tabs.length > 1}
@@ -299,9 +326,12 @@
   .head { padding: 0 20px 12px; display: flex; flex-direction: column; gap: 12px; }
   .title-row { display: flex; align-items: center; min-height: 40px; }
   h2 { flex: 1; margin: 0; font: var(--t-title2); letter-spacing: -0.01em; }
-  .back { display: grid; place-items: center; width: 40px; height: 44px; margin-left: -12px; color: var(--tint); }
+  .nested h2 { flex: 0 1 auto; max-width: 56%; text-align: center; font: var(--t-headline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .back, .balance { flex: 1 1 0; min-width: 0; }
+  .back { display: flex; align-items: center; height: 44px; margin-left: -12px; color: var(--tint); font: var(--t-body); }
+  .back span { margin-left: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .arrow { display: grid; place-items: center; width: 40px; height: 44px; color: var(--tint); }
-  .arrow:last-child { margin-right: -10px; }
+  .close { display: grid; place-items: center; width: 30px; height: 30px; margin-left: 8px; margin-right: -4px; border-radius: 50%; background: var(--fill-2); color: var(--label-2); }
   .content { padding: 4px 20px 32px; }
   .loading { height: 120px; }
   .empty { color: var(--label-2); }

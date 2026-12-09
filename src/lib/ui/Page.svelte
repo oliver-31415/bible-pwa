@@ -37,6 +37,10 @@
     untrack(() => (nav.titles[depth] = label))
   })
   const backLabel = $derived(back ?? nav.backTitle(depth))
+  $effect(() => {
+    const tone = scrolled > 44 || below ? 'bar' : grouped ? 'grouped' : 'bg'
+    untrack(() => (nav.tones[depth] = tone))
+  })
 </script>
 
 <div class="page" class:grouped>
@@ -122,7 +126,7 @@
   .content {
     flex: 1;
     padding-top: calc(var(--safe-top) + 44px);
-    padding-bottom: calc(var(--safe-bottom) + 24px);
+    padding-bottom: calc(var(--safe-bottom) + 24px + var(--kb, 0px));
   }
   .bar:has(.below) + .content { padding-top: calc(var(--safe-top) + 44px + var(--below-h, 0px)); }
   .large { padding: 4px 16px 8px; }

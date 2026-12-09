@@ -67,7 +67,8 @@
   const canSave = $derived(allowEmpty || initial.trim() !== '' || text.trim() !== '')
 </script>
 
-<div class="editor" class:large>
+<!-- data-dirty keeps an update from reloading the app over unsaved text (see updates.ts). -->
+<div class="editor" class:large data-dirty={text !== initial || undefined}>
   <div class="field">
     <div class="mirror" bind:this={mirror} aria-hidden="true">{#each segments as s}{#if s.link}<span class="link">{s.text}</span>{:else}{s.text}{/if}{/each}{'​'}</div>
     <textarea

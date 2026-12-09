@@ -45,6 +45,8 @@
 
 /* Light (UIKit light palette). */
 :root, :root[data-theme='light'] {
+  --red: #ff3b30;
+  --cell-pressed: #d1d1d6;
   color-scheme: light;
   --bg: #ffffff;
   --bg-grouped: #f2f2f7;
@@ -70,6 +72,8 @@
 
 /* Dark (UIKit dark palette); pure black is the default system background, softened unless the owner wants black. */
 :root[data-theme='dark'] {
+  --red: #ff453a;
+  --cell-pressed: #3a3a3c;
   color-scheme: dark;
   --bg: #121214;
   --bg-grouped: #000000;
@@ -103,6 +107,7 @@
 
 /* Paper: a warm page and warm ink, light and dark. */
 :root[data-theme='light'][data-paper] {
+  --cell-pressed: #e6dcc8;
   --bg: #f6efe1;
   --bg-grouped: #efe7d6;
   --bg-elevated: #fbf6ec;
@@ -122,6 +127,7 @@
   --select: color-mix(in srgb, var(--tint) 18%, #f6efe1);
 }
 :root[data-theme='dark'][data-paper] {
+  --cell-pressed: #3a3328;
   --bg: #1c1914;
   --bg-grouped: #14110d;
   --bg-elevated: #26221b;
@@ -179,6 +185,11 @@ button:disabled { opacity: 0.35; cursor: default; }
 button, header, h1, h2, h3, .heading { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
 input, textarea { font: inherit; color: inherit; }
+
+/* Rows highlight as UITableViewCell does: after a beat, so a scroll that starts on a row never flashes it, and
+   fading out on release. */
+.row-press { transition: background 0.25s; }
+.row-press:active { background: var(--cell-pressed); transition: background 0s 0.09s; }
 
 /* iOS highlights pressed controls by dimming them. */
 .pressable { transition: opacity 0.12s; }

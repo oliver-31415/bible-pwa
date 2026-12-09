@@ -108,7 +108,7 @@
   }
   .menu button + button { box-shadow: 0 -0.5px 0 var(--separator); }
   .menu button:active { background: var(--fill-2); }
-  .menu button.destructive { color: #ff3b30; }
+  .menu button.destructive { color: var(--red); }
   .check { width: 20px; display: grid; place-items: center; flex: none; }
   .label { flex: 1; }
 </style>

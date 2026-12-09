@@ -43,3 +43,40 @@
 ## Deferred
 - **13, a full sheet receding the screen behind it:** worth doing, but after a real-device check of the gesture work.
 - **15, native `<input switch>` and a haptic hack:** keep the drawn switch for now, since it's consistent everywhere.
+
+# Gemini round 1: applied (3866166)
+- **Menus:**
+  - They portal to `<body>` and flip upward near the bottom edge.
+  - Back buttons name the screen they return to.
+- **Sheets:**
+  - The body pads the safe area; the drag ignores inputs and `[data-no-sheet-drag]`.
+  - A sheet only closes itself if it is still the open one.
+- **Gestures:**
+  - Footnote markers stop the pointerdown, so they don't start a long-press.
+  - The edge swipe has an 8 px dead zone.
+- **Copy and share:**
+  - Copy uses the `ClipboardItem` promise pattern, so iOS keeps the user gesture.
+  - Share falls back only on `AbortError`.
+  - Topic sharing fetches the passages in parallel.
+- **Search:** stale results are dropped (search id), and accents are folded when emphasising.
+- **Import:**
+  - Bibles aren't filtered by file type (iOS greys out `.epub` with `accept`).
+  - The format is read from the `.epub` name first.
+  - A failed import deletes the partial Bible.
+  - Map bitmaps are closed and the canvas zeroed after each map.
+- **Robustness and fit:**
+  - Map blob URLs are revoked.
+  - The app renders nothing until the translations load, so there's no Welcome flash.
+  - `localStorage` reads are guarded.
+  - All fields are 16 px, so iOS doesn't zoom on focus.
+- **Smaller fixes:**
+  - UISlider styling, with the track colour fixed in this commit.
+  - Paper-tinted tiles.
+  - Chevrons on topic rows.
+  - The landscape sheet cap.
+  - A reveal threshold of 0.33.
+  - The install tip shows only outside standalone mode.
+
+## Declined
+- **Moving the note button into the selection capsule:** a separate round button matches iOS 26 floating actions, and the capsule is already full.
+- **Running stitching in a worker:** `OffscreenCanvas` and `createImageBitmap` work there, but each map already yields between draws, and import is a one-off.

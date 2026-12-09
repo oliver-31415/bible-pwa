@@ -1,10 +1,11 @@
 <script lang="ts">
   // Search: the Bible (every imported translation, shown in the one being read, misspellings answered with the
   // nearest real words), the owner's own notes and topics, or the study Bible. A search bar in the navigation bar,
-  // the source as a segmented control, and the Bible's scope (All · OT · NT · this book) beneath.
+  // the source as a segmented control; the Bible's scope (All · OT · NT · this book) is a pull-down on the results line.
   import { onMount } from 'svelte'
-  import { Search as SearchIcon, X } from '@lucide/svelte'
+  import { Search as SearchIcon, X, ChevronDown } from '@lucide/svelte'
   import Segmented from '../ui/Segmented.svelte'
+  import Menu from '../ui/Menu.svelte'
   import { db } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
   import { reader } from '../reader.svelte'
@@ -39,11 +40,13 @@
   }
 
   onMount(() => {
-    setTimeout(() => field?.focus(), 350)
+    // The Search button primed the keyboard, so focus can move here at once; a timer would lose it on iOS.
+    field?.focus({ preventScroll: true })
     vocabulary()
   })
 
   const book = reader.current.book
+  const scopeName = (s: Scope) => (s === 'all' ? 'All Books' : s === 'old' ? 'Old Testament' : s === 'new' ? 'New Testament' : getBook(book).name)
   const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -141,12 +144,15 @@
     </div>
     <div class="controls">
       <Segmented options={['bible', 'mine', 'study'] as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
-      {#if source === 'bible'}
-        <!-- The search bar's scope bar, as Mail's "All Mailboxes | Current Mailbox". -->
-        <Segmented options={['all', 'old', 'new', 'book'] as Scope[]} value={scope} label={(s) => (s === 'all' ? 'All' : s === 'old' ? 'OT' : s === 'new' ? 'NT' : getBook(book).short)} onchange={(s) => (scope = s)} />
-      {/if}
     </div>
   </header>
+
+  {#snippet scopeMenu()}
+    <!-- Narrowing to a testament or book is a refinement, so it lives on the results line rather than a second bar. -->
+    <Menu label="Search in" items={(['all', 'old', 'new', 'book'] as Scope[]).map((s) => ({ label: scopeName(s), checked: scope === s, run: () => (scope = s) }))}>
+      <span class="scope">{scope === 'all' ? 'All' : scopeName(scope)}<ChevronDown size={13} strokeWidth={2.8} /></span>
+    </Menu>
+  {/snippet}
 
   {#snippet none()}
     <div class="none">
@@ -159,19 +165,24 @@
     {#if results.kind === 'bible'}
       {@const r = results}
       {#if r.hits.length === 0}
+        <div class="summary"><span></span>{@render scopeMenu()}</div>
         {@render none()}
       {:else}
         {@const others = [...new Set(r.hits.filter((h) => !h.inCurrent).map((h) => abbreviations.get(h.otherId ?? 0)).filter(Boolean))]}
         {@const allOther = r.hits.every((h) => !h.inCurrent) && others.length === 1}
-        <p class="summary">
-          {[
-            r.hits.length >= 1000 ? '1,000+ verses' : `${r.hits.length} verse${r.hits.length === 1 ? '' : 's'}`,
-            allOther ? `matched in ${others[0]}` : '',
-            r.shown.length ? `also searched ${r.shown.join(', ')}` : '',
-          ].filter(Boolean).join(' · ')}
-        </p>
+        <div class="summary">
+          <span>
+            {[
+              r.hits.length >= 1000 ? '1,000+ verses' : `${r.hits.length} verse${r.hits.length === 1 ? '' : 's'}`,
+              scope !== 'all' ? `in ${scopeName(scope)}` : '',
+              allOther ? `matched in ${others[0]}` : '',
+              r.shown.length ? `also searched ${r.shown.join(', ')}` : '',
+            ].filter(Boolean).join(' · ')}
+          </span>
+          {@render scopeMenu()}
+        </div>
         {#each r.hits as h (h.verse.id)}
-          <button class="hit" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
+          <button class="hit row-press" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
             <span class="ref">{chapterName(h.verse.book)} {h.verse.chapter}:{h.verse.verse}{#if !h.inCurrent && !allOther}<span class="other"> · matched in {abbreviations.get(h.otherId ?? 0)}</span>{/if}</span>
             <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
           </button>
@@ -181,13 +192,13 @@
       {@const r = results}
       {#if !r.passages.length && !r.tags.length}{@render none()}{/if}
       {#each r.tags as t (t.id)}
-        <button class="hit row" onclick={() => nav.push({ kind: 'topic', tagId: t.id })}>
+        <button class="hit row row-press" onclick={() => nav.push({ kind: 'topic', tagId: t.id })}>
           <span class="dot" style:background={tagColor(t.color)}></span>
           <span class="col"><span class="name">{t.name}</span>{#if t.description}<span class="snip">{t.description}</span>{/if}</span>
         </button>
       {/each}
       {#each r.passages as p (p.passage.id)}
-        <button class="hit" disabled={p.passage.book === 0} onclick={() => open(p.passage.book, p.passage.chapter, p.passage.verseStart)}>
+        <button class="hit row-press" disabled={p.passage.book === 0} onclick={() => open(p.passage.book, p.passage.chapter, p.passage.verseStart)}>
           <span class="ref" class:free={p.passage.book === 0}>{passageLabel(p.passage)}</span>
           <span class="snip">{#each emphasise(p.passage.note, terms) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
         </button>
@@ -199,14 +210,14 @@
       {@const named = r.articles.filter((a) => terms.some((t) => new RegExp(`(^|[^\\p{L}])${t}`, 'iu').test(a.title)))}
       {@const mentioning = r.articles.filter((a) => !named.includes(a))}
       {#snippet articleRow(a: Article)}
-        <button class="hit" onclick={() => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: a.anchor } })}>
+        <button class="hit row-press" onclick={() => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: a.anchor } })}>
           <span class="headrow"><span class="name">{a.anchor.startsWith('conc') ? indexSubject(a.title).subject : a.title}</span><span class="kind">{kindOf(a)}</span></span>
           <span class="snip">{#each emphasise(snippet(a.html, terms, a.anchor.startsWith('conc') ? a.title : undefined), terms, true) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
         </button>
       {/snippet}
       {#each named as a (a.id)}{@render articleRow(a)}{/each}
       {#each r.notes as n (n.id)}
-        <button class="hit" onclick={() => nav.open({ kind: 'study', ref: { book: n.book, chapter: Math.floor(n.start / 1000) }, start: n.start % 1000 || 1, end: Math.floor(n.end / 1000) === Math.floor(n.start / 1000) && n.end % 1000 < 999 ? n.end % 1000 : n.start % 1000 || 1 })}>
+        <button class="hit row-press" onclick={() => nav.open({ kind: 'study', ref: { book: n.book, chapter: Math.floor(n.start / 1000) }, start: n.start % 1000 || 1, end: Math.floor(n.end / 1000) === Math.floor(n.start / 1000) && n.end % 1000 < 999 ? n.end % 1000 : n.start % 1000 || 1 })}>
           <span class="headrow"><span class="ref">{spanLabel(n.book, n.start, n.end)}</span><span class="kind">Study note</span></span>
           <span class="snip">{#each emphasise(snippet(n.html, terms), terms, true) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
         </button>
@@ -234,13 +245,13 @@
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
-  .summary { font: var(--t-footnote); color: var(--label-2); margin: 14px 20px 4px; }
+  .summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: var(--t-footnote); color: var(--label-2); margin: 6px 12px 0 20px; min-height: 44px; }
+  .scope { display: inline-flex; align-items: center; gap: 3px; font: var(--t-footnote); font-weight: 600; color: var(--tint); padding: 0 8px; white-space: nowrap; }
   .none { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 90px; padding: 0 32px; text-align: center; color: var(--label-3); }
   .none h3 { font: var(--t-title3); color: var(--label); margin: 8px 0 0; }
   .none p { font: var(--t-subhead); color: var(--label-2); margin: 0; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }
   .hit + .hit::before { content: ''; position: absolute; top: 0; left: 20px; right: 0; height: 0.5px; background: var(--separator); }
-  .hit:active { background: var(--fill-3); }
   .hit.row { flex-direction: row; align-items: center; gap: 12px; }
   .col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .ref { font: var(--t-subhead); font-weight: 600; color: var(--tint); }

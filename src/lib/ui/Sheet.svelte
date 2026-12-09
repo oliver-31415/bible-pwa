@@ -4,6 +4,7 @@
   // takes the large detent; otherwise it sizes to its content up to that height. `header` stays pinned above the
   // scrolling `children`; `maxHeight` caps it (the study sheet leaves the verse visible above).
   import { onMount, type Snippet } from 'svelte'
+  import { nav } from '../nav.svelte'
 
   let {
     onclose,
@@ -14,6 +15,7 @@
     scroller = $bindable(),
     keepHeight = false,
     dim = true,
+    dirty,
   }: {
     onclose: () => void
     full?: boolean
@@ -28,6 +30,8 @@
      * sheet keeps its verse in view above it.
      */
     dim?: boolean
+    /** Unsaved work: a pull-down or a tap outside then asks before discarding it, as UIKit's form sheets do. */
+    dirty?: () => boolean
   } = $props()
 
   let shown = $state(false)
@@ -53,6 +57,23 @@
     closeTimer = setTimeout(onclose, 320)
   }
   onMount(() => () => clearTimeout(closeTimer))
+  $effect(() => {
+    nav.dimmed = shown && dim
+    return () => (nav.dimmed = false)
+  })
+
+  /** Closing by gesture (pull, tap outside, Escape); the sheet's own Cancel and Save call dismiss() directly. */
+  function leave() {
+    if (!dirty?.()) return dismiss()
+    drag = 0
+    nav.confirm({
+      title: 'Discard changes?',
+      actions: [
+        { label: 'Discard Changes', role: 'destructive', run: dismiss },
+        { label: 'Keep Editing', role: 'cancel' },
+      ],
+    })
+  }
 
   // Drag to dismiss. The header takes pointer events (it never scrolls). The content takes touch events, so a pull
   // down from its top can claim the gesture before iOS starts scrolling: once iOS scrolls, it cancels the pointer and
@@ -80,7 +101,7 @@
     if (!dragging) return
     dragging = false
     const h = panel.offsetHeight
-    if (drag > h * 0.3 || (velocity > 0.6 && drag > 20)) dismiss()
+    if (drag > h * 0.3 || (velocity > 0.6 && drag > 20)) leave()
     else drag = 0
   }
 
@@ -141,9 +162,9 @@
   })
 </script>
 
-<svelte:window onpointermove={move} onpointerup={() => !touching && release()} onpointercancel={cancel} onkeydown={(e) => e.key === 'Escape' && dismiss()} />
+<svelte:window onpointermove={move} onpointerup={() => !touching && release()} onpointercancel={cancel} onkeydown={(e) => e.key === 'Escape' && !nav.alert && leave()} />
 
-<div class="scrim" class:shown class:clear={!dim} style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={dismiss} aria-hidden="true"></div>
+<div class="scrim" class:shown class:clear={!dim} style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={leave} aria-hidden="true"></div>
 <div
   class="sheet"
   class:shown
@@ -151,7 +172,7 @@
   class:full
   bind:this={panel}
   role="dialog"
-  aria-modal="true"
+  aria-modal={dim}
   style:transform={shown ? `translateY(${drag}px)` : 'translateY(100%)'}
   style:max-height={maxHeight}
   style:min-height={keepHeight && tallest ? `min(${tallest}px, ${maxHeight ?? '100%'})` : undefined}

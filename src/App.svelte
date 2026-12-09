@@ -6,7 +6,7 @@
   import { nav, type Screen } from './lib/nav.svelte'
   import { reader } from './lib/reader.svelte'
   import { db } from './lib/db/client.svelte'
-  import { applyTheme } from './lib/settings.svelte'
+  import { applyTheme, setStatusBar, settings } from './lib/settings.svelte'
   import Reader from './lib/reader/Reader.svelte'
   import Welcome from './lib/screens/Welcome.svelte'
   import Library from './lib/screens/Library.svelte'
@@ -17,6 +17,14 @@
   import Overlays from './lib/ui/Overlays.svelte'
 
   applyTheme()
+  $effect(() => {
+    void settings.value
+    const depth = nav.stack.length - 1
+    const tone = depth === 0 ? 'bar' : (nav.tones[depth] ?? 'bar')
+    const dimmed = nav.dimmed
+    // After applyTheme's effect has put the new theme's colours on <html>.
+    requestAnimationFrame(() => setStatusBar(tone, dimmed))
+  })
   onMount(async () => {
     reader.start()
     // Ask the browser to keep the database through storage pressure; installed web apps are usually granted it.

@@ -2,6 +2,8 @@
 // interactive edge swipe back), one sheet at a time, and alerts. There is no browser chrome in a home-screen app,
 // so the app owns Back; the stack also mirrors into history so the hardware/gesture back on other platforms works.
 
+import type { StatusTone } from './settings.svelte'
+
 export type Screen =
   | { kind: 'reader' }
   | { kind: 'library'; tab?: 'topics' | 'notes' | 'highlights' | 'index' }
@@ -50,6 +52,10 @@ class Nav {
   /** The title a screen shows, which the next screen's Back button repeats, as UINavigationController does. */
   titles = $state<Record<number, string>>({})
 
+  /** What each screen shows under the status bar, and whether a sheet dims the page; App sets theme-color from them. */
+  tones = $state<Record<number, StatusTone>>({})
+  dimmed = $state(false)
+
   /** The previous screen's title for screen `depth`'s Back button. */
   backTitle(depth: number) {
     return this.titles[depth - 1] ?? 'Back'
@@ -60,6 +66,8 @@ class Nav {
   }
 
   push(screen: Screen) {
+    // A new screen covers the reader, so the sheet over it goes (the undimmed study sheet would sit on top).
+    this.sheet = null
     this.stack = [...this.stack, screen]
     history.pushState({ depth: this.stack.length }, '')
   }
@@ -94,6 +102,7 @@ class Nav {
   home() {
     const n = this.stack.length - 1
     if (n <= 0) return
+    this.sheet = null
     this.stack = this.stack.slice(0, 1)
     this.skip++
     history.go(-n)

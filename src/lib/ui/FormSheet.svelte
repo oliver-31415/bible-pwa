@@ -4,13 +4,14 @@
   import type { Snippet } from 'svelte'
   import Sheet from './Sheet.svelte'
 
-  let { title, confirm, canConfirm, onconfirm, onclose, children }: {
+  let { title, confirm, canConfirm, onconfirm, onclose, dirty, children }: {
     title: string
     confirm: string
     canConfirm: boolean
     /** Returns false to keep the sheet open. */
     onconfirm: () => Promise<boolean | void> | boolean | void
     onclose: () => void
+    dirty?: () => boolean
     children: Snippet
   } = $props()
   let sheet: Sheet
@@ -21,7 +22,7 @@
   }
 </script>
 
-<Sheet bind:this={sheet} {onclose}>
+<Sheet bind:this={sheet} {onclose} {dirty}>
   {#snippet header()}
     <div class="bar">
       <button class="pressable" onclick={() => sheet.dismiss()}>Cancel</button>

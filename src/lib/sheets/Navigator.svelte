@@ -74,8 +74,11 @@
   }
 
   const title = $derived(
-    stage.kind === 'books' ? 'Go to' : stage.kind === 'chapters' ? getBook(stage.book).name : `${chapterName(stage.book)} ${stage.chapter}`,
+    stage.kind === 'books' ? 'Books' : stage.kind === 'chapters' ? getBook(stage.book).name : `${chapterName(stage.book)} ${stage.chapter}`,
   )
+  const bookName = (b: number) => (getBook(b).name.length <= 10 ? getBook(b).name : getBook(b).short)
+  // Back names the stage it returns to, as pushed screens do.
+  const backLabel = $derived(stage.kind === 'verses' && (byBook.get(stage.book)?.length ?? 0) > 1 ? bookName(stage.book) : 'Books')
   const ot = $derived(shown.filter((b) => !b.isNewTestament))
   const nt = $derived(shown.filter((b) => b.isNewTestament))
 
@@ -85,7 +88,7 @@
   {#snippet header()}
     <div class="top">
       {#if stage.kind !== 'books'}
-        <button class="back pressable" onclick={back}><ChevronLeft size={28} strokeWidth={2.2} /><span>Back</span></button>
+        <button class="back pressable" onclick={back}><ChevronLeft size={28} strokeWidth={2.2} /><span>{backLabel}</span></button>
       {:else}
         <span class="side"></span>
       {/if}

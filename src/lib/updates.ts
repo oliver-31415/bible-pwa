@@ -15,8 +15,11 @@ export function startUpdates() {
     onRegisteredSW: (_, r) => (registration = r),
   })
 
+  // Busy: importing, typing, or holding unsaved text in a note editor that has lost focus.
   const busy = () =>
-    importer.state.stage === 'running' || !!document.activeElement?.matches('textarea, input:not(#keyboard-primer)')
+    importer.state.stage === 'running' ||
+    !!document.activeElement?.matches('textarea, input:not(#keyboard-primer)') ||
+    !!document.querySelector('[data-dirty]')
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {

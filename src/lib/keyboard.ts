@@ -6,9 +6,18 @@ export function trackKeyboard() {
   const vv = window.visualViewport
   if (!vv) return
   const root = document.documentElement
+  let up = false
   const update = () => {
     const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
     root.style.setProperty('--kb', `${Math.round(kb)}px`)
+    // iOS also scrolls the window to show the caret, which would add to the --kb lift and push headers off screen.
+    // Undo that, and let the field's own scroller bring it (and its buttons) clear of the keyboard instead.
+    if (kb > 0 && window.scrollY > 0) window.scrollTo(0, 0)
+    if (kb > 0 && !up) {
+      const field = document.activeElement instanceof HTMLElement ? document.activeElement.closest('.editor, .field, input') : null
+      requestAnimationFrame(() => field?.scrollIntoView({ block: 'nearest' }))
+    }
+    up = kb > 0
   }
   vv.addEventListener('resize', update)
   vv.addEventListener('scroll', update)

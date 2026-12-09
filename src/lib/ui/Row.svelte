@@ -27,23 +27,19 @@
   } = $props()
 </script>
 
-<svelte:element
-  this={onclick ? 'button' : 'div'}
-  class="cell"
-  class:tap={!!onclick}
-  style:--inset={leading ? '58px' : '16px'}
-  onclick={onclick}
-  role={onclick ? 'button' : undefined}
->
+<!-- A tappable row is a full-cell button under its content, so trailing controls (a ⋯ menu) aren't buttons inside a
+     button, and pressing one doesn't highlight the row. -->
+<div class="cell" class:tap={!!onclick} style:--inset={leading ? '58px' : '16px'}>
+  {#if onclick}<button class="hit row-press" aria-label={subtitle ? `${title}, ${subtitle}` : title} {onclick}></button>{/if}
   {#if leading}<span class="lead">{@render leading()}</span>{/if}
-  <span class="text">
+  <span class="text" aria-hidden={onclick ? 'true' : undefined}>
     <span class="title" class:destructive class:tinted>{title}</span>
     {#if subtitle}<span class="sub">{subtitle}</span>{/if}
   </span>
   {#if value}<span class="value">{value}</span>{/if}
-  {@render trailing?.()}
+  {#if trailing}<span class="trail">{@render trailing()}</span>{/if}
   {#if chevron}<ChevronRight size={18} strokeWidth={2.4} class="chev" />{/if}
-</svelte:element>
+</div>
 
 <style>
   .cell {
@@ -57,7 +53,12 @@
     text-align: left;
     background: var(--cell);
   }
-  .tap:active { background: var(--fill-3); }
+  .hit { position: absolute; inset: 0; }
+  .tap > :not(.hit) { position: relative; pointer-events: none; }
+  .tap .trail :global(button) { pointer-events: auto; }
+  /* Trailing marks share one 44 pt column, so a checkmark and a ⋯ line up down the group. */
+  .trail { display: flex; align-items: center; margin-right: -12px; }
+  .trail > :global(*) { min-width: 44px; }
   .lead {
     display: grid;
     place-items: center;
@@ -67,7 +68,7 @@
   }
   .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .title { font: var(--t-body); }
-  .title.destructive { color: #ff3b30; }
+  .title.destructive { color: var(--red); }
   .title.tinted { color: var(--tint); }
   .sub { font: var(--t-footnote); color: var(--label-2); }
   .value { font: var(--t-body); color: var(--label-2); }

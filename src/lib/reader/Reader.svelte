@@ -99,6 +99,12 @@
       dx = 0
       selection = new Set()
       draft = null
+      // Notes open on this chapter turn the page too, to the new chapter's first verse.
+      const open = nav.sheet
+      if (open?.kind === 'study' && open.ref?.book === current.book && open.ref.chapter === current.chapter) {
+        nav.studyVerse = null
+        Object.assign(open, { ref: { book: chapters[next].book, chapter: chapters[next].chapter }, start: 1, end: 1, place: { tab: open.place?.tab } })
+      }
       reader.onChapterShown(chapters[next])
     }, 300)
   }
@@ -106,6 +112,9 @@
   const pages = $derived(
     [-1, 0, 1].map((o) => ({ o, ref: chapters[index + o] as ChapterRef | undefined })).filter((p) => p.ref),
   )
+
+  // Anything open on the page keeps the controls showing.
+  const tucked = $derived(reader.chromeHidden && selection.size === 0 && !draft && !nav.sheet)
 
   // --- selection ---
   const start = $derived(selection.size ? Math.min(...selection) : 0)
@@ -225,7 +234,7 @@
     {/each}
   </div>
 
-  <header class="bar">
+  <header class="bar" class:tucked>
     <button class="title pressable" onclick={() => nav.open({ kind: 'navigator' })} aria-label="{shortLabel(current.book, current.chapter)}, choose book and chapter">
       {shortLabel(current.book, current.chapter)}<ChevronDown size={18} strokeWidth={2.6} />
     </button>
@@ -235,7 +244,7 @@
         <span class="abbr">{t?.abbreviation}<ChevronDown size={14} strokeWidth={2.8} /></span>
       </Menu>
     {/if}
-    <button class="icon pressable" aria-label="Search" onclick={() => nav.push({ kind: 'search' })}><Search size={22} strokeWidth={2} /></button>
+    <button class="icon pressable" aria-label="Search" onclick={() => { primeKeyboard(); nav.push({ kind: 'search' }) }}><Search size={22} strokeWidth={2} /></button>
     <button class="icon pressable" aria-label="Notes and topics" onclick={() => nav.push({ kind: 'library' })}><NotebookPen size={22} strokeWidth={2} /></button>
     <Menu items={moreItems} label="More"><Ellipsis size={24} strokeWidth={2} /></Menu>
   </header>
@@ -249,7 +258,7 @@
 
   <div class="dock">
     {#if selection.size === 0}
-      <div class="capsule chapter">
+      <div class="capsule chapter" class:compact={tucked}>
         <button class="pressable" aria-label="Previous chapter" disabled={index === 0} onclick={() => turn(-1)}><ChevronLeft size={22} strokeWidth={2.2} /></button>
         <button class="label pressable" onclick={() => nav.open({ kind: 'navigator' })}>{shortLabel(current.book, current.chapter)}</button>
         <button class="pressable" aria-label="Next chapter" disabled={index >= chapters.length - 1} onclick={() => turn(1)}><ChevronRight size={22} strokeWidth={2.2} /></button>
@@ -258,7 +267,7 @@
       <div class="capsule tools">
         <button class="pressable" aria-label="Back" onclick={() => (palette = false)}><X size={21} strokeWidth={2.2} /></button>
         {#each HIGHLIGHTS as h}
-          <button class="swatch pressable" aria-label="Highlight" style:--c="#{(h.argb >>> 0).toString(16).slice(2)}" onclick={() => highlight(h.argb)}></button>
+          <button class="swatch pressable" aria-label="Highlight {h.name}" style:--c="#{(h.argb >>> 0).toString(16).slice(2)}" onclick={() => highlight(h.argb)}></button>
         {/each}
         <button class="pressable" aria-label="Remove highlight" onclick={() => highlight(null)}><Eraser size={21} strokeWidth={2} /></button>
       </div>
@@ -350,6 +359,17 @@
   }
   @keyframes rise { from { transform: translateY(12px) scale(0.96); opacity: 0; } }
   .capsule button { display: grid; place-items: center; min-width: 44px; height: 44px; color: var(--label); }
+  /* Tucked while reading: the bar's row slides up under the status bar, whose strip stays; the capsule keeps just
+     its label, a tap from the navigator. */
+  .bar { transition: transform 0.3s var(--ease-ios); }
+  .bar > :global(*) { transition: opacity 0.2s; }
+  .bar.tucked { transform: translateY(-48px); }
+  .bar.tucked > :global(*) { opacity: 0; pointer-events: none; }
+  .chapter { transition: height 0.3s var(--ease-ios), transform 0.3s var(--ease-ios); }
+  .chapter button { transition: min-width 0.3s var(--ease-ios), width 0.3s var(--ease-ios), opacity 0.2s; }
+  .chapter.compact { height: 38px; transform: translateY(8px); }
+  .chapter.compact button:not(.label) { min-width: 0; width: 0; opacity: 0; overflow: hidden; pointer-events: none; }
+  .chapter.compact .label { min-width: 0; height: 38px; }
   .chapter .label { font: 600 15px/20px var(--font-ui); padding: 0 10px; min-width: 110px; }
   .tools button { color: var(--tint); }
   .swatch::after { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.15); }

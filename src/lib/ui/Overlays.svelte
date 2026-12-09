@@ -22,7 +22,7 @@
 {#if nav.alert}
   {@const a = nav.alert}
   <div class="dim" aria-hidden="true"></div>
-  <div class="alert" role="alertdialog" aria-label={a.title}>
+  <div class="alert" role="alertdialog" aria-modal="true" aria-label={a.title}>
     <div class="msg">
       <h2>{a.title}</h2>
       {#if a.message}<p>{a.message}</p>{/if}
@@ -62,7 +62,7 @@
     transform: translate(-50%, -50%);
     border-radius: 14px;
     overflow: hidden;
-    background: color-mix(in srgb, var(--bg-elevated) 86%, transparent);
+    background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
     -webkit-backdrop-filter: blur(40px) saturate(180%);
     backdrop-filter: blur(40px) saturate(180%);
     text-align: center;
@@ -79,7 +79,7 @@
   .buttons:not(.stacked) button + button { box-shadow: -0.5px 0 0 var(--separator); }
   .buttons.stacked button + button { box-shadow: 0 0.5px 0 var(--separator); }
   .buttons button.cancel { font-weight: 600; }
-  .buttons button.destructive { color: #ff3b30; }
+  .buttons button.destructive { color: var(--red); }
   .buttons button:active { background: var(--fill-2); }
   .toast {
     position: fixed;

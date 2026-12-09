@@ -142,10 +142,28 @@ export function applyTheme() {
     root.toggleAttribute('data-black', s.pureBlack)
     root.style.setProperty('--tint', settings.tint(dark))
     root.style.setProperty('--font-reading', settings.readingFamily())
-    const bar = getComputedStyle(root).getPropertyValue('--bar-solid').trim()
-    // Once the app's own theme is known it wins over the system's, in both media-specific tags.
-    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', bar || (dark ? '#000' : '#fff')))
   })
+}
+
+/** What shows under the status bar: the reader's or a scrolled screen's bar, or an unscrolled screen's background. */
+export type StatusTone = 'bar' | 'bg' | 'grouped'
+
+/**
+ * iOS paints a home-screen app's status bar with theme-color, so it follows the screen beneath it, darkened as the
+ * page is when a sheet dims it. Once the app's own theme is known it wins over the system's, in both tags.
+ */
+export function setStatusBar(tone: StatusTone, dimmed: boolean) {
+  const css = getComputedStyle(document.documentElement)
+  let color = css.getPropertyValue({ bar: '--bar-solid', bg: '--bg', grouped: '--bg-grouped' }[tone]).trim()
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1]
+  if (dimmed && hex) {
+    const alpha = Number(/([\d.]+)\s*\)\s*$/.exec(css.getPropertyValue('--scrim'))?.[1] ?? 0)
+    const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex
+    const rgb = [0, 2, 4].map((i) => Math.round(parseInt(full.slice(i, i + 2), 16) * (1 - alpha)))
+    color = '#' + rgb.map((c) => c.toString(16).padStart(2, '0')).join('')
+  }
+  if (!color) return
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', color))
 }
 
 /** Topic colours on a dark page: lifted to tone 70 so they read, as on Android. */
@@ -157,15 +175,22 @@ export function tagColor(argb: number, dark = settings.dark) {
 }
 
 export const TAG_COLORS = [0xff6750a4, 0xffb3261e, 0xff00897b, 0xff1e88e5, 0xfff57c00, 0xff43a047, 0xff6d4c41, 0xff546e7a].map((c) => c | 0)
+const TAG_COLOR_NAMES = ['Purple', 'Red', 'Teal', 'Blue', 'Orange', 'Green', 'Brown', 'Slate']
+
+/** A colour's name for VoiceOver, whether a topic's or a highlight's. */
+export function colourName(argb: number) {
+  const i = TAG_COLORS.indexOf(argb | 0)
+  return i >= 0 ? TAG_COLOR_NAMES[i] : (HIGHLIGHTS.find((h) => h.argb === (argb | 0))?.name ?? 'Colour')
+}
 
 /** The six highlight colours, with the opaque deep shade each takes on a dark page. */
-export const HIGHLIGHTS: { argb: number; light: string; dark: string }[] = [
-  { argb: 0xffffd54f | 0, light: 'rgba(255, 213, 79, 0.42)', dark: '#5c4b0e' },
-  { argb: 0xff81c784 | 0, light: 'rgba(129, 199, 132, 0.42)', dark: '#24472c' },
-  { argb: 0xff64b5f6 | 0, light: 'rgba(100, 181, 246, 0.42)', dark: '#1d4060' },
-  { argb: 0xfff48fb1 | 0, light: 'rgba(244, 143, 177, 0.42)', dark: '#5e2a43' },
-  { argb: 0xffffb74d | 0, light: 'rgba(255, 183, 77, 0.42)', dark: '#66391a' },
-  { argb: 0xffb39ddb | 0, light: 'rgba(179, 157, 219, 0.42)', dark: '#3f3666' },
+export const HIGHLIGHTS: { argb: number; name: string; light: string; dark: string }[] = [
+  { argb: 0xffffd54f | 0, name: 'Yellow', light: 'rgba(255, 213, 79, 0.42)', dark: '#5c4b0e' },
+  { argb: 0xff81c784 | 0, name: 'Green', light: 'rgba(129, 199, 132, 0.42)', dark: '#24472c' },
+  { argb: 0xff64b5f6 | 0, name: 'Blue', light: 'rgba(100, 181, 246, 0.42)', dark: '#1d4060' },
+  { argb: 0xfff48fb1 | 0, name: 'Pink', light: 'rgba(244, 143, 177, 0.42)', dark: '#5e2a43' },
+  { argb: 0xffffb74d | 0, name: 'Orange', light: 'rgba(255, 183, 77, 0.42)', dark: '#66391a' },
+  { argb: 0xffb39ddb | 0, name: 'Purple', light: 'rgba(179, 157, 219, 0.42)', dark: '#3f3666' },
 ]
 
 export function highlightFill(argb: number, dark = settings.dark) {
