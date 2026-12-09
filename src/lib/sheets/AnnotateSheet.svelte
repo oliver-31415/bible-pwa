@@ -24,6 +24,7 @@
   let verses = $state<Verse[]>([])
   let loaded = $state(false)
   let newTag = $state<string | null>(null)
+  let note = $state('')
 
   onMount(async () => {
     tags = await db.tagsByRecent()
@@ -39,6 +40,7 @@
       end = p.passage.verseEnd
       chosen = new Set(p.tags.map((t) => t.id))
     }
+    note = p?.passage.note ?? ''
     if (reader.translation) verses = await db.range(reader.translation.id, r.book, r.chapter, start, end)
     loaded = true
   })
@@ -59,10 +61,12 @@
     newTag = null
   }
 
-  async function save(note: string) {
-    await db.savePassage({ id: passage?.passage.id, book: r.book, chapter: r.chapter, verseStart: start, verseEnd: end, note }, [...chosen])
+  async function save() {
+    await db.savePassage({ id: passage?.passage.id, book: r.book, chapter: r.chapter, verseStart: start, verseEnd: end, note: note.trim() }, [...chosen])
     sheet.dismiss()
   }
+  // Something to save: a note, a topic, or a change to an existing passage (emptying it deletes it).
+  const canSave = $derived(loaded && (note.trim() !== '' || chosen.size > 0 || !!passage))
 
   function remove() {
     if (!passage) return
@@ -81,8 +85,9 @@
 <Sheet bind:this={sheet} {onclose} full>
   {#snippet header()}
     <div class="top">
+      <button class="pressable" onclick={() => sheet.dismiss()}>Cancel</button>
       <h2>{reference(r.book, r.chapter, start, end)}</h2>
-      {#if passage}<button class="pressable destructive" onclick={remove}>Delete</button>{/if}
+      <button class="pressable strong" disabled={!canSave} onclick={save}>Save</button>
     </div>
   {/snippet}
   {#if loaded}
@@ -117,21 +122,26 @@
       <h3>Note</h3>
       <NoteEditor
         initial={passage?.passage.note ?? ''}
+        bind:text={note}
+        buttons={false}
         large
-        allowEmpty={chosen.size > 0 || !!passage}
         autofocus={!!r.focusNote}
         highlightLinks={settings.value.noteLinks}
         oncancel={() => sheet.dismiss()}
         onsave={save}
       />
+      {#if passage}<button class="delete pressable" onclick={remove}>Delete Note and Topics</button>{/if}
     </div>
   {/if}
 </Sheet>
 
 <style>
-  .top { display: flex; align-items: center; padding: 0 20px 8px; }
-  h2 { flex: 1; font: var(--t-title2); margin: 0; }
-  .destructive { color: #ff3b30; font: var(--t-body); min-height: 44px; }
+  .top { display: flex; align-items: center; gap: 8px; padding: 0 16px 8px; min-height: 44px; }
+  .top h2 { flex: 1; text-align: center; font: var(--t-headline); margin: 0; }
+  .top button { min-width: 64px; min-height: 44px; font: var(--t-body); color: var(--tint); text-align: left; }
+  .top button:last-child { text-align: right; }
+  .strong { font-weight: 600 !important; }
+  .delete { display: block; width: 100%; margin-top: 24px; padding: 12px 16px; border-radius: var(--r-group); background: var(--cell); color: #ff3b30; font: var(--t-body); text-align: center; }
   .body { padding: 4px 20px 32px; }
   .verses { margin: 0 0 18px; font-size: 17px; line-height: 1.5; color: var(--label-2); }
   sup { font: 500 0.6em/1 var(--font-ui); }

@@ -13,6 +13,7 @@
     children,
     scroller = $bindable(),
     keepHeight = false,
+    dim = true,
   }: {
     onclose: () => void
     full?: boolean
@@ -22,6 +23,11 @@
     scroller?: HTMLDivElement
     /** Grows but never shrinks while open, so controls don't move under the finger when content changes. */
     keepHeight?: boolean
+    /**
+     * False for a sheet that leaves what's above it readable, as UIKit's undimmed medium detent does: the study
+     * sheet keeps its verse in view above it.
+     */
+    dim?: boolean
   } = $props()
 
   let shown = $state(false)
@@ -46,51 +52,91 @@
     setTimeout(onclose, 320)
   }
 
-  // Drag to dismiss.
+  // Drag to dismiss. The header takes pointer events (it never scrolls). The content takes touch events, so a pull
+  // down from its top can claim the gesture before iOS starts scrolling: once iOS scrolls, it cancels the pointer and
+  // the drag would snap back. A mouse uses the pointer path everywhere.
   let startY = 0
   let lastY = 0
   let lastT = 0
   let velocity = 0
-  let fromContent = false
 
-  function down(e: PointerEvent, content: boolean) {
-    if (e.pointerType === 'mouse' && e.button !== 0) return
-    fromContent = content
-    if (content && (scroller?.scrollTop ?? 0) > 0) return
-    startY = lastY = e.clientY
-    lastT = e.timeStamp
+  function begin(y: number, t: number) {
+    startY = lastY = y
+    lastT = t
     velocity = 0
     dragging = true
   }
-
-  function move(e: PointerEvent) {
-    if (!dragging) return
-    const dy = e.clientY - startY
-    if (fromContent && (scroller?.scrollTop ?? 0) > 0) {
-      dragging = false
-      drag = 0
-      return
-    }
+  function follow(y: number, t: number) {
+    const dy = y - startY
     // Upward drags resist, like a rubber band.
     drag = dy > 0 ? dy : dy / 6
-    const dt = Math.max(1, e.timeStamp - lastT)
-    velocity = (e.clientY - lastY) / dt
-    lastY = e.clientY
-    lastT = e.timeStamp
+    velocity = (y - lastY) / Math.max(1, t - lastT)
+    lastY = y
+    lastT = t
   }
-
-  function up() {
+  function release() {
     if (!dragging) return
     dragging = false
     const h = panel.offsetHeight
     if (drag > h * 0.3 || (velocity > 0.6 && drag > 20)) dismiss()
     else drag = 0
   }
+
+  function down(e: PointerEvent, content: boolean) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if (content && (e.pointerType !== 'mouse' || (scroller?.scrollTop ?? 0) > 0)) return
+    begin(e.clientY, e.timeStamp)
+  }
+  function move(e: PointerEvent) {
+    if (dragging && !touching) follow(e.clientY, e.timeStamp)
+  }
+  // A cancelled pointer (iOS took the gesture) snaps back rather than counting as a release.
+  function cancel() {
+    if (touching) return
+    dragging = false
+    drag = 0
+  }
+
+  let touching = false
+  let touchStartY = 0
+  let atTop = false
+  function touchStart(e: TouchEvent) {
+    touching = true
+    touchStartY = e.touches[0].clientY
+    atTop = (scroller?.scrollTop ?? 0) <= 0
+  }
+  function touchMove(e: TouchEvent) {
+    const y = e.touches[0].clientY
+    if (!dragging) {
+      if (!atTop || y - touchStartY < 6 || (scroller?.scrollTop ?? 0) > 0) return
+      begin(touchStartY, e.timeStamp)
+    }
+    e.preventDefault()
+    follow(y, e.timeStamp)
+  }
+  function touchEnd() {
+    touching = false
+    release()
+  }
+
+  onMount(() => {
+    const el = scroller!
+    el.addEventListener('touchstart', touchStart, { passive: true })
+    el.addEventListener('touchmove', touchMove, { passive: false })
+    el.addEventListener('touchend', touchEnd)
+    el.addEventListener('touchcancel', touchEnd)
+    return () => {
+      el.removeEventListener('touchstart', touchStart)
+      el.removeEventListener('touchmove', touchMove)
+      el.removeEventListener('touchend', touchEnd)
+      el.removeEventListener('touchcancel', touchEnd)
+    }
+  })
 </script>
 
-<svelte:window onpointermove={move} onpointerup={up} onpointercancel={up} />
+<svelte:window onpointermove={move} onpointerup={() => !touching && release()} onpointercancel={cancel} onkeydown={(e) => e.key === 'Escape' && dismiss()} />
 
-<div class="scrim" class:shown style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={dismiss} aria-hidden="true"></div>
+<div class="scrim" class:shown class:clear={!dim} style:opacity={shown ? Math.max(0, 1 - drag / 600) : 0} onclick={dismiss} aria-hidden="true"></div>
 <div
   class="sheet"
   class:shown
@@ -121,15 +167,18 @@
     transition: opacity 0.35s var(--ease-ios);
     z-index: 40;
   }
+  /* Undimmed: taps reach the page above, as with UIKit's undimmed detent. */
+  .scrim.clear { background: transparent; pointer-events: none; }
   .sheet {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    /* Above the keyboard when one is open (see keyboard.ts). */
+    bottom: var(--kb, 0px);
     z-index: 41;
     display: flex;
     flex-direction: column;
-    max-height: calc(100% - var(--safe-top) - 12px);
+    max-height: calc(100% - var(--safe-top) - 12px - var(--kb, 0px));
     background: var(--bg-sheet);
     border-radius: var(--r-sheet) var(--r-sheet) 0 0;
     box-shadow: 0 -1px 0 var(--separator), var(--shadow);
@@ -137,7 +186,10 @@
     will-change: transform;
     padding-bottom: var(--safe-bottom);
   }
-  .sheet.full { height: calc(100% - var(--safe-top) - 12px); }
+  .sheet.full { height: calc(100% - var(--safe-top) - 12px - var(--kb, 0px)); }
+  /* Grouped cells inside a sheet sit a step above it, as UIKit's elevated grouped colours do. */
+  :global([data-theme='dark']) .sheet { --cell: #2c2c2e; }
+  :global([data-theme='dark'][data-paper]) .sheet { --cell: #322b21; }
   .sheet.dragging { transition: none; }
   .head { flex: none; touch-action: none; padding-top: 6px; }
   .grabber {
@@ -147,7 +199,7 @@
     background: var(--label-3);
     margin: 0 auto 6px;
   }
-  .body { flex: 1 1 auto; min-height: 0; }
+  .body { flex: 1 1 auto; min-height: 0; overscroll-behavior-y: none; }
   @media (min-width: 700px) {
     .sheet { left: 50%; right: auto; width: 640px; margin-left: -320px; }
   }

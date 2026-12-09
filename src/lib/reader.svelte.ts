@@ -68,6 +68,8 @@ class Reader {
     this.current = { book: p.book, chapter: p.chapter }
     this.visibleVerse = p.verse
     this.target = { book: p.book, chapter: p.chapter, verse: p.verse, flash: false, id: Date.now() }
+    addEventListener('pagehide', () => this.savePosition())
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && this.savePosition())
     await this.loadTranslations()
     onChange(['translations'], () => this.loadTranslations())
     onChange(['translations', 'study_notes', 'verse_marks', 'articles'], () => this.loadStudy())
@@ -93,9 +95,13 @@ class Reader {
   private saveTimer: ReturnType<typeof setTimeout> | undefined
   private persist() {
     clearTimeout(this.saveTimer)
-    this.saveTimer = setTimeout(() => {
-      write(POSITION, { translationId: this.translation?.id ?? this.chosen, ...this.current, verse: this.visibleVerse })
-    }, 400)
+    this.saveTimer = setTimeout(() => this.savePosition(), 400)
+  }
+
+  /** Written at once when the app goes to the background too: iOS may suspend it before the debounce fires. */
+  savePosition() {
+    clearTimeout(this.saveTimer)
+    write(POSITION, { translationId: this.translation?.id ?? this.chosen, ...this.current, verse: this.visibleVerse })
   }
 
   onChapterShown(ref: ChapterRef) {

@@ -8,6 +8,7 @@
   import NoteEditor from '../ui/NoteEditor.svelte'
   import PassageCard from '../ui/PassageCard.svelte'
   import TopicDialog from '../ui/TopicDialog.svelte'
+  import { primeKeyboard } from '../keyboard'
   import { db, onChange } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
   import { reader } from '../reader.svelte'
@@ -74,7 +75,7 @@
 <Page title="Study" grouped>
   {#snippet actions()}
     {#if tab === 'topics' || tab === 'notes'}
-      <button class="add pressable" aria-label={tab === 'topics' ? 'New topic' : 'New note'} onclick={() => (tab === 'topics' ? (creating = true) : (writing = true))}>
+      <button class="add pressable" aria-label={tab === 'topics' ? 'New topic' : 'New note'} onclick={() => { primeKeyboard(); if (tab === 'topics') creating = true; else writing = true }}>
         <Plus size={26} strokeWidth={2.2} />
       </button>
     {/if}

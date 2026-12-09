@@ -19,13 +19,23 @@ let persistent = true
 
 async function open() {
   const sqlite3 = await sqlite3InitModule()
-  try {
-    const pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'bible' })
-    db = new pool.OpfsSAHPoolDb('/bible.sqlite3')
-  } catch (e) {
-    console.warn('OPFS unavailable, using memory', e)
-    persistent = false
-    db = new sqlite3.oo1.DB(':memory:')
+  // The pool's files can still be locked for a moment by a worker that hasn't let go (a reload after an update, a
+  // second copy of the app), so try a few times before giving up on durable storage.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'bible' })
+      db = new pool.OpfsSAHPoolDb('/bible.sqlite3')
+      break
+    } catch (e) {
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 300))
+        continue
+      }
+      console.warn('OPFS unavailable, using memory', e)
+      persistent = false
+      db = new sqlite3.oo1.DB(':memory:')
+      break
+    }
   }
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = TRUNCATE;')
   db.exec(SCHEMA)

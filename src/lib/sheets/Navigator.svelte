@@ -3,6 +3,7 @@
   // and the recent places as capsules. Stages slide sideways like a navigation stack inside the sheet.
   import { ChevronLeft, Search, X, History } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
+  import Toggle from '../ui/Toggle.svelte'
   import { reader } from '../reader.svelte'
   import { settings } from '../settings.svelte'
   import { nav } from '../nav.svelte'
@@ -112,7 +113,7 @@
     {:else if stage.kind === 'chapters'}
       <div class="pick">
         <span>Pick verse</span>
-        <button class="mini-switch" class:on={settings.value.pickVerse} role="switch" aria-checked={settings.value.pickVerse} aria-label="Pick verse" onclick={() => settings.update({ pickVerse: !settings.value.pickVerse })}><span></span></button>
+        <Toggle checked={settings.value.pickVerse} label="Pick verse" onchange={(v) => settings.update({ pickVerse: v })} />
       </div>
     {/if}
   {/snippet}
@@ -187,10 +188,6 @@
   .searchbar input::placeholder { color: var(--label-2); }
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg-sheet); }
   .pick { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 16px 10px; font: var(--t-subhead); color: var(--label-2); }
-  .mini-switch { position: relative; width: 42px; height: 26px; border-radius: 13px; background: var(--fill); transition: background 0.2s; }
-  .mini-switch span { position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); transition: transform 0.2s var(--ease-ios); }
-  .mini-switch.on { background: var(--tint); }
-  .mini-switch.on span { transform: translateX(16px); }
   .stage { padding: 4px 16px 24px; animation: in-forward 0.32s var(--ease-ios); }
   .stage.back { animation-name: in-back; }
   @keyframes in-forward { from { transform: translateX(24%); opacity: 0; } }
@@ -206,7 +203,6 @@
     font: var(--t-headline);
     text-align: left;
   }
-  :global([data-theme='dark']) .goto { color: #000; }
   .recents { display: flex; align-items: center; gap: 8px; overflow-x: auto; margin: 0 -16px 6px; padding: 2px 16px 8px; color: var(--label-2); scrollbar-width: none; }
   .recents::-webkit-scrollbar { display: none; }
   .chip { flex: none; padding: 7px 14px; border-radius: 999px; background: var(--fill-3); font: 500 15px/20px var(--font-ui); color: var(--label); white-space: nowrap; }

@@ -25,9 +25,11 @@
     border-radius: var(--r-group);
     overflow: hidden;
   }
-  .group > :global(.cell + .cell)::before {
+  .group > :global(.cell .cell)::before { display: none; }
+  .group > :global(.cell + .cell)::before, .group > :global(.cell + input + .cell)::before {
     content: '';
     position: absolute;
+    z-index: 1;
     top: 0;
     left: var(--inset, 16px);
     right: 0;

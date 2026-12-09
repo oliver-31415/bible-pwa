@@ -10,8 +10,9 @@ export default defineConfig({
     // Installable and offline: the app shell, fonts and the SQLite WebAssembly are precached, so after the first visit
     // it opens without a connection. The owner's Bibles and notes live in the browser's own storage, not the cache.
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // The app applies updates itself (src/lib/updates.ts): quietly, in the background, never mid-note.
+      registerType: 'prompt',
+      injectRegister: null,
       includeAssets: ['icons/*.png', 'icons/icon.svg', 'fonts/*.txt'],
       manifest: {
         name: 'Bible',

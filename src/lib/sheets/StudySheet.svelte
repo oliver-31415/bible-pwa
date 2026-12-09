@@ -27,6 +27,14 @@
   let tab = $state<Tab>(place.tab ?? 'notes')
   // One verse can be stepped through the chapter with the arrows; a range stays as opened.
   let stepped = $state<number | null>(place.verse ?? null)
+  // A verse tapped on the page above (the sheet is undimmed on verses) moves the notes there.
+  $effect(() => {
+    const v = nav.studyVerse
+    if (v != null && v !== stepped) {
+      stepped = v
+      if (scroller) scroller.scrollTop = 0
+    }
+  })
   const start = $derived(stepped ?? request.start)
   const end = $derived(stepped ?? request.end)
 
@@ -168,6 +176,7 @@
   {onclose}
   full={anchor != null}
   keepHeight={anchor == null}
+  dim={anchor != null || !ref}
   maxHeight={anchor == null && ref ? '64%' : undefined}
 >
   {#snippet header()}

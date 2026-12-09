@@ -234,7 +234,6 @@
     clearTimeout(pressTimer)
     pressTimer = setTimeout(() => {
       pressed = true
-      navigator.vibrate?.(10)
       onlongpress(v)
     }, 480)
   }
@@ -302,6 +301,8 @@
 
   let raf = 0
   function onScroll() {
+    // A flick can end without further pointer moves; scrolling must never turn into a long press.
+    clearTimeout(pressTimer)
     if (!isCurrent) return
     cancelAnimationFrame(raf)
     raf = requestAnimationFrame(() => {
@@ -360,6 +361,8 @@
           tabindex="-1"
           onpointerdown={(e) => pointerDown(e, v)}
           onpointermove={pointerMove}
+          onpointerup={() => clearTimeout(pressTimer)}
+          onpointercancel={() => clearTimeout(pressTimer)}
           onclick={() => click(v)}
           oncontextmenu={(e) => e.preventDefault()}
         >
@@ -423,7 +426,8 @@
     position: absolute;
     inset: 0;
     padding-top: calc(var(--safe-top) + 52px);
-    padding-bottom: calc(var(--safe-bottom) + 120px);
+    /* Room above the keyboard too, so a note written in place can scroll clear of it. */
+    padding-bottom: calc(var(--safe-bottom) + 120px + var(--kb, 0px));
     background: var(--bg);
   }
   .opening {

@@ -15,6 +15,8 @@
     placeholder = 'Note',
     allowEmpty = false,
     autofocus = true,
+    buttons = true,
+    text = $bindable(initial),
   }: {
     initial?: string
     onsave: (text: string) => void
@@ -28,9 +30,10 @@
     /** Saving an empty note is meaningful (topics alone, or deleting a note). */
     allowEmpty?: boolean
     autofocus?: boolean
+    /** False where the form's own bar holds Cancel and Save (a sheet). */
+    buttons?: boolean
+    text?: string
   } = $props()
-
-  let text = $state(initial)
   let area: HTMLTextAreaElement
   let mirror: HTMLDivElement
 
@@ -77,12 +80,12 @@
       rows="2"
     ></textarea>
   </div>
-  <div class="buttons">
+  {#if buttons}<div class="buttons">
     {#if extraLabel}<button class="pressable tint" onclick={onextra}>{extraLabel}</button>{/if}
     <span class="spacer"></span>
     <button class="pressable tint" onclick={oncancel}>Cancel</button>
     <button class="pressable tint strong" disabled={!canSave} onclick={() => onsave(text.trim())}>Save</button>
-  </div>
+  </div>{/if}
 </div>
 
 <style>

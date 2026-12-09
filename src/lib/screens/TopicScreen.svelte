@@ -8,6 +8,8 @@
   import Menu from '../ui/Menu.svelte'
   import PassageCard from '../ui/PassageCard.svelte'
   import TopicDialog from '../ui/TopicDialog.svelte'
+  import FormSheet from '../ui/FormSheet.svelte'
+  import { primeKeyboard } from '../keyboard'
   import { db, onChange } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
   import { reader } from '../reader.svelte'
@@ -94,9 +96,11 @@
     const end = r.verseEnd ?? start
     const existing = await db.findPassage(r.book, r.chapter, start, end)
     const tags = new Set([...(existing?.tags.map((t) => t.id) ?? []), tagId])
-    const text = [existing?.passage.note.trim(), note.trim()].filter(Boolean).join('\n')
+    // The typed note joins an existing one, but not again if it's already there.
+    const add = note.trim()
+    const had = existing?.passage.note.trim() ?? ''
+    const text = !add || had.includes(add) ? had || add : [had, add].filter(Boolean).join('\n')
     await db.savePassage({ id: existing?.passage.id, book: r.book, chapter: r.chapter, verseStart: start, verseEnd: end, note: text }, [...tags])
-    adding = false
     refText = ''
     note = ''
   }
@@ -105,7 +109,7 @@
 <Page grouped title={tag?.name ?? ''} subtitle="{passages.length} passage{passages.length === 1 ? '' : 's'}">
   {#snippet actions()}
     <button class="icon pressable" aria-label="Share topic" disabled={!passages.length} onclick={share}><Share size={21} strokeWidth={2} /></button>
-    <button class="icon pressable" aria-label="Add verse" onclick={() => (adding = true)}><Plus size={25} strokeWidth={2.2} /></button>
+    <button class="icon pressable" aria-label="Add verse" onclick={() => { primeKeyboard(); adding = true }}><Plus size={25} strokeWidth={2.2} /></button>
     <Menu
       label="More"
       items={[
@@ -142,19 +146,13 @@
 {#if editing && tag}<TopicDialog {tag} onclose={() => (editing = false)} />{/if}
 
 {#if adding}
-  <div class="dim" onclick={() => (adding = false)} aria-hidden="true"></div>
-  <div class="dialog" role="dialog" aria-label="Add verse">
-    <h2>Add Verse</h2>
+  <FormSheet title="Add Verse" confirm="Add" canConfirm={!!parsed} onconfirm={addVerse} onclose={() => (adding = false)}>
     <!-- svelte-ignore a11y_autofocus -->
     <input class="field" bind:value={refText} placeholder="e.g. rom 8:28-30" autofocus autocomplete="off" autocapitalize="off" />
     <p class="hint">{parsed ? reference(parsed.book, parsed.chapter, parsed.verse ?? 1, parsed.verseEnd ?? parsed.verse ?? 1) : refText.trim() ? 'Not a reference yet' : 'Book, chapter and verse'}</p>
-    <textarea class="field" bind:value={note} placeholder="Note (optional)" rows="2"></textarea>
+    <textarea class="field" bind:value={note} placeholder="Note (optional)" rows="3"></textarea>
     {#if settings.value.noteLinks && findNoteLinks(note).length}<p class="hint">References in the note will link.</p>{/if}
-    <div class="buttons">
-      <button onclick={() => (adding = false)}>Cancel</button>
-      <button class="strong" disabled={!parsed} onclick={addVerse}>Add</button>
-    </div>
-  </div>
+  </FormSheet>
 {/if}
 
 <style>
@@ -164,13 +162,4 @@
   .empty { text-align: center; padding: 50px 24px; color: var(--label-2); }
   .empty h3 { font: var(--t-title3); color: var(--label); margin: 0 0 6px; }
   .empty p { margin: 0; font: var(--t-subhead); }
-  .dim { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.36); }
-  .dialog { position: fixed; z-index: 51; top: 24%; left: 50%; width: min(330px, calc(100vw - 40px)); transform: translateX(-50%); padding: 18px 16px 0; border-radius: 16px; background: var(--bg-elevated); box-shadow: var(--shadow); }
-  h2 { font: var(--t-headline); text-align: center; margin: 0 0 14px; }
-  .field { display: block; width: 100%; border: 0; outline: 0; border-radius: 10px; background: var(--fill-3); padding: 11px 12px; font: var(--t-body); resize: none; }
-  .hint { font: var(--t-footnote); color: var(--label-2); margin: 6px 4px 12px; }
-  .buttons { display: flex; margin: 4px -16px 0; box-shadow: 0 -0.5px 0 var(--separator); }
-  .buttons button { flex: 1; min-height: 46px; color: var(--tint); font: var(--t-body); }
-  .buttons button + button { box-shadow: -0.5px 0 0 var(--separator); }
-  .strong { font-weight: 600 !important; }
 </style>

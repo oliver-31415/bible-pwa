@@ -115,10 +115,13 @@ class SettingsStore {
     }
   }
 
-  /** The accent as a tint: deep in light, lifted in dark (HCT tone 40 and 78), as Material builds its primary. */
+  /**
+   * The accent as a tint. iOS dark tints are vivid rather than pastel (systemIndigo, systemPurple sit around tone
+   * 55–65 at high chroma), so dark lifts to tone 62, which still reads at over 4.5:1 on the dark page.
+   */
   tint(dark = this.dark) {
     const hct = Hct.fromInt(argbFromHex(this.value.accent))
-    return hexFromArgb(Hct.from(hct.hue, Math.max(hct.chroma, 36), dark ? 78 : 40).toInt())
+    return dark ? hexFromArgb(Hct.from(hct.hue, Math.max(hct.chroma, 48), 62).toInt()) : hexFromArgb(Hct.from(hct.hue, Math.max(hct.chroma, 36), 40).toInt())
   }
 
   readingFamily() {

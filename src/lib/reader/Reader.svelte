@@ -9,6 +9,7 @@
   import { db } from '../db/client.svelte'
   import { shortLabel, shareText } from '../labels'
   import Menu from '../ui/Menu.svelte'
+  import { primeKeyboard } from '../keyboard'
   import ChapterView from './ChapterView.svelte'
   import type { ChapterRef } from '../types'
 
@@ -112,6 +113,13 @@
   let palette = $state(false)
 
   function tap(v: number) {
+    // With the study sheet open on this chapter, a tap moves the notes to that verse instead.
+    const open = nav.sheet
+    if (open?.kind === 'study' && open.ref?.book === current.book && open.ref.chapter === current.chapter) {
+      nav.studyVerse = v
+      if (selection.size) selection = new Set([v])
+      return
+    }
     const next = new Set(selection)
     if (next.has(v)) next.delete(v)
     else next.add(v)
@@ -148,6 +156,7 @@
   }
   function annotate() {
     if (!contiguous) return
+    primeKeyboard()
     // With notes in the text, the note is written right under the verses; otherwise in the sheet.
     if (settings.value.marginNotes) draft = [start, end]
     else nav.open({ kind: 'annotate', book: current.book, chapter: current.chapter, start, end, focusNote: true })
@@ -175,7 +184,7 @@
   )
 </script>
 
-<svelte:window onpointermove={move} onpointerup={up} onpointercancel={up} />
+<svelte:window onpointermove={move} onpointerup={up} onpointercancel={() => { if (tracking?.horizontal) turn(0); tracking = null }} />
 
 <div class="reader" bind:clientWidth={width}>
   <div class="strip" class:animating style:transform="translateX({dx}px)" onpointerdown={down}>
@@ -337,9 +346,8 @@
     border-radius: 25px;
     background: var(--tint);
     color: #fff;
-    box-shadow: 0 6px 24px color-mix(in srgb, var(--tint) 40%, transparent);
+    box-shadow: 0 6px 28px rgba(0, 0, 0, 0.16), 0 0 0 0.5px var(--separator);
     animation: rise 0.3s var(--ease-ios);
   }
-  :global([data-theme='dark']) .fab { color: #000; }
   .fab.off { opacity: 0.35; }
 </style>

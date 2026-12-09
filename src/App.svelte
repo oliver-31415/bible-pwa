@@ -5,6 +5,7 @@
   import { onMount, untrack } from 'svelte'
   import { nav, type Screen } from './lib/nav.svelte'
   import { reader } from './lib/reader.svelte'
+  import { db } from './lib/db/client.svelte'
   import { applyTheme } from './lib/settings.svelte'
   import Reader from './lib/reader/Reader.svelte'
   import Welcome from './lib/screens/Welcome.svelte'
@@ -16,11 +17,33 @@
   import Overlays from './lib/ui/Overlays.svelte'
 
   applyTheme()
-  onMount(() => {
+  onMount(async () => {
     reader.start()
     // Ask the browser to keep the database through storage pressure; installed web apps are usually granted it.
     navigator.storage?.persist?.()
+    const { persistent } = await db.status()
+    if (!persistent) {
+      nav.confirm({
+        title: 'Storage isn’t available',
+        message: 'This browser won’t let the app keep data (a private window, perhaps), so nothing you add will be kept.',
+        actions: [{ label: 'OK', role: 'cancel' }],
+      })
+      return
+    }
+    remindBackup()
   })
+
+  /** One quiet reminder when there are notes and no backup for a month: they exist nowhere else. */
+  async function remindBackup() {
+    const last = Number(localStorage.getItem('bible.lastBackup') ?? 0)
+    const asked = Number(localStorage.getItem('bible.backupReminded') ?? 0)
+    const month = 30 * 24 * 3600 * 1000
+    if (Date.now() - last < month || Date.now() - asked < month) return
+    const study = await db.exportStudy()
+    if (study.passages.length + study.highlights.length < 5) return
+    localStorage.setItem('bible.backupReminded', String(Date.now()))
+    setTimeout(() => nav.say('Your notes live only on this phone', { label: 'Back Up', run: () => nav.push({ kind: 'settings' }) }), 4000)
+  }
 
   // The verse the study sheet is on, kept in view above it.
   let reveal = $state<{ book: number; chapter: number; verse: number } | null>(null)
@@ -73,6 +96,19 @@
     }, 280)
   }
 
+  // iOS took the gesture (or it was interrupted): snap back, never pop.
+  function cancel() {
+    if (!start) return
+    start = null
+    if (swipe == null) return
+    settling = true
+    swipe = 0
+    setTimeout(() => {
+      swipe = null
+      settling = false
+    }, 280)
+  }
+
   const screens = $derived(nav.stack.slice(1))
   const hasBibles = $derived(reader.translations == null || reader.translations.length > 0)
 
@@ -92,7 +128,7 @@
   )
 </script>
 
-<svelte:window onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} />
+<svelte:window onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={cancel} />
 
 <div class="app" bind:clientWidth={width}>
   <div class="layer base" class:settling class:dragging={swipe != null && !settling} style:transform="translateX({readerShift}%)">
@@ -120,6 +156,7 @@
   .layer { position: absolute; inset: 0; background: var(--bg); transition: transform 0.38s var(--ease-ios); will-change: transform; }
   .layer.dragging { transition: none; }
   .layer.settling { transition: transform 0.28s var(--ease-out); }
-  .pushed { box-shadow: -8px 0 30px rgba(0, 0, 0, 0.18); animation: push 0.42s var(--ease-ios); }
+  /* pan-y: vertical scrolling stays native, so iOS leaves the sideways edge swipe to us. */
+  .pushed { box-shadow: -8px 0 30px rgba(0, 0, 0, 0.18); animation: push 0.42s var(--ease-ios); touch-action: pan-y; }
   @keyframes push { from { transform: translateX(100%); } }
 </style>

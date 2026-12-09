@@ -157,7 +157,8 @@ html, body {
   overscroll-behavior: none;
 }
 
-#app { position: fixed; inset: 0; }
+/* In landscape the Dynamic Island side has a wide inset; keep the whole app clear of it and the round corners. */
+#app { position: fixed; top: 0; bottom: 0; left: var(--safe-left); right: var(--safe-right); }
 
 button {
   font: inherit;
@@ -192,6 +193,8 @@ input, textarea { font: inherit; color: inherit; }
 /* Long prose that isn't scripture: study notes, essays, the owner's notes. */
 .prose { font: var(--t-body); line-height: 1.45; }
 .prose a, a.link { color: var(--tint); text-decoration: none; }
+/* bible: links are the app's own; Safari's long-press link menu would offer to open or copy a URL that goes nowhere. */
+a[href^='bible:'] { -webkit-touch-callout: none; }
 .prose p { margin: 0 0 10px; }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

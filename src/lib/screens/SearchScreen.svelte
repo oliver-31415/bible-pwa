@@ -3,7 +3,7 @@
   // nearest real words), the owner's own notes and topics, or the study Bible. A search bar in the navigation bar,
   // the source as a segmented control, and the Bible's scope (All · OT · NT · this book) beneath.
   import { onMount } from 'svelte'
-  import { ChevronLeft, Search as SearchIcon, X } from '@lucide/svelte'
+  import { Search as SearchIcon, X } from '@lucide/svelte'
   import Segmented from '../ui/Segmented.svelte'
   import { db } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
@@ -116,7 +116,6 @@
 <div class="page">
   <header class="bar">
     <div class="row">
-      <button class="back pressable" aria-label="Back" onclick={() => nav.pop()}><ChevronLeft size={30} strokeWidth={2.2} /></button>
       <div class="searchbar">
         <SearchIcon size={17} strokeWidth={2.2} />
         <input
@@ -131,24 +130,29 @@
         />
         {#if query}<button class="clear" aria-label="Clear" onclick={() => (query = '')}><X size={14} strokeWidth={3} /></button>{/if}
       </div>
+      <button class="cancel pressable" onclick={() => nav.pop()}>Cancel</button>
     </div>
     <div class="controls">
       <Segmented options={['bible', 'mine', 'study'] as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
       {#if source === 'bible'}
-        <div class="scopes">
-          {#each ['all', 'old', 'new', 'book'] as Scope[] as s}
-            <button class="scope" class:on={scope === s} onclick={() => (scope = s)}>{s === 'all' ? 'All' : s === 'old' ? 'OT' : s === 'new' ? 'NT' : getBook(book).short}</button>
-          {/each}
-        </div>
+        <!-- The search bar's scope bar, as Mail's "All Mailboxes | Current Mailbox". -->
+        <Segmented options={['all', 'old', 'new', 'book'] as Scope[]} value={scope} label={(s) => (s === 'all' ? 'All' : s === 'old' ? 'OT' : s === 'new' ? 'NT' : getBook(book).short)} onchange={(s) => (scope = s)} />
       {/if}
     </div>
   </header>
 
+  {#snippet none()}
+    <div class="none">
+      <SearchIcon size={48} strokeWidth={1.6} />
+      <h3>No Results for “{query.trim()}”</h3>
+      <p>Check the spelling or try a new search.</p>
+    </div>
+  {/snippet}
   <div class="results scroll" onscroll={() => field?.blur()}>
     {#if results.kind === 'bible'}
       {@const r = results}
       {#if r.hits.length === 0}
-        <p class="none">No verses found</p>
+        {@render none()}
       {:else}
         {@const others = [...new Set(r.hits.filter((h) => !h.inCurrent).map((h) => abbreviations.get(h.otherId ?? 0)).filter(Boolean))]}
         {@const allOther = r.hits.every((h) => !h.inCurrent) && others.length === 1}
@@ -168,7 +172,7 @@
       {/if}
     {:else if results.kind === 'mine'}
       {@const r = results}
-      {#if !r.passages.length && !r.tags.length}<p class="none">Nothing found</p>{/if}
+      {#if !r.passages.length && !r.tags.length}{@render none()}{/if}
       {#each r.tags as t (t.id)}
         <button class="hit row" onclick={() => nav.push({ kind: 'topic', tagId: t.id })}>
           <span class="dot" style:background={tagColor(t.color)}></span>
@@ -183,7 +187,7 @@
       {/each}
     {:else if results.kind === 'study'}
       {@const r = results}
-      {#if !r.notes.length && !r.articles.length}<p class="none">Nothing found</p>{/if}
+      {#if !r.notes.length && !r.articles.length}{@render none()}{/if}
       <!-- Titles that name the subject first, then the study notes, then articles that only mention it. -->
       {@const named = r.articles.filter((a) => terms.some((t) => new RegExp(`(^|[^\\p{L}])${t}`, 'iu').test(a.title)))}
       {@const mentioning = r.articles.filter((a) => !named.includes(a))}
@@ -215,19 +219,18 @@
     backdrop-filter: saturate(180%) blur(20px);
     box-shadow: 0 0.5px 0 var(--separator);
   }
-  .row { display: flex; align-items: center; gap: 2px; padding: 4px 12px 0 2px; }
-  .back { display: grid; place-items: center; width: 40px; height: 44px; color: var(--tint); }
+  .row { display: flex; align-items: center; gap: 10px; padding: 6px 16px 0; }
+  .cancel { font: var(--t-body); color: var(--tint); min-height: 44px; }
   .searchbar { flex: 1; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 10px; border-radius: 10px; background: var(--fill-3); color: var(--label-2); }
   .searchbar input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: var(--t-body); color: var(--label); -webkit-appearance: none; }
   .searchbar input::-webkit-search-cancel-button { display: none; }
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
-  .scopes { display: flex; gap: 8px; }
-  .scope { flex: 1; height: 30px; border-radius: 15px; background: var(--fill-3); font: 500 14px/18px var(--font-ui); }
-  .scope.on { background: color-mix(in srgb, var(--tint) 24%, transparent); color: var(--tint); }
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
   .summary { font: var(--t-footnote); color: var(--label-2); margin: 14px 20px 4px; }
-  .none { text-align: center; color: var(--label-2); margin-top: 80px; font: var(--t-headline); }
+  .none { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-top: 90px; padding: 0 32px; text-align: center; color: var(--label-3); }
+  .none h3 { font: var(--t-title3); color: var(--label); margin: 8px 0 0; }
+  .none p { font: var(--t-subhead); color: var(--label-2); margin: 0; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }
   .hit + .hit::before { content: ''; position: absolute; top: 0; left: 20px; right: 0; height: 0.5px; background: var(--separator); }
   .hit:active { background: var(--fill-3); }

@@ -1,6 +1,10 @@
 import { mount } from 'svelte'
 import './app.css'
 import App from './App.svelte'
+import { trackKeyboard } from './lib/keyboard'
+
+trackKeyboard()
+if (!import.meta.env.DEV) import('./lib/updates').then((m) => m.startUpdates())
 
 const app = mount(App, {
   target: document.getElementById('app')!,
