@@ -138,7 +138,8 @@ async function store(id: number, b: ParsedBible, onProgress: (p: number) => void
   }
 }
 
-/** Each map is a small overview plus four detail quarters; joined they make one sharp map (see mapStitcher). */
+/** Each map is a small overview plus four detail quarters; joined they make one sharp map (see mapStitcher). Charts
+ * drawn as pictures are stored the same way, as they are. */
 async function stitchMaps(id: number, bytes: Uint8Array, b: ParsedBible, onProgress: (p: number) => void) {
   const maps = b.articles.filter((a) => a.html.startsWith('img:'))
   if (maps.length === 0) return
@@ -147,9 +148,10 @@ async function stitchMaps(id: number, bytes: Uint8Array, b: ParsedBible, onProgr
     const paths = m.html.slice(4).split('|')
     const parts = await Promise.all(paths.map((p) => zip.file(p)?.async('uint8array')))
     if (parts.every(Boolean)) {
-      const out = await stitch(parts as Uint8Array[]).catch(() => null)
+      // A chart drawn as a picture is a single image; only maps come in quarters to stitch.
+      const out = parts.length > 1 ? await stitch(parts as Uint8Array[]).catch(() => null) : null
       if (out) await db.saveMapImage(id, m.anchor, out.type, out.data)
-      else await db.saveMapImage(id, m.anchor, 'image/jpeg', parts[0]!)
+      else await db.saveMapImage(id, m.anchor, /\.png$/i.test(paths[0]) ? 'image/png' : 'image/jpeg', parts[0]!)
     }
     onProgress((i + 1) / maps.length)
     // A breath between maps, so the progress bar moves and the screen stays responsive.

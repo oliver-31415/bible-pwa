@@ -265,6 +265,19 @@ export const api = {
     await ready
     return all<Article>(`SELECT id, translationId, anchor, title, '' AS html FROM articles WHERE anchor LIKE ? || '%' ORDER BY id`, [prefix])
   },
+  /**
+   * The study Bible's contents: introductions, theme essays and charts, each with only the start of its body (enough
+   * for the author's byline, and to tell a chart drawn as a picture).
+   */
+  async contents() {
+    await ready
+    return all<Article>(
+      `SELECT id, translationId, anchor, title, substr(html, 1, 120) AS html FROM articles
+       WHERE anchor GLOB 'bk[0-9]*' OR anchor GLOB 'art[0-9]*' OR anchor LIKE 'sbcht%'
+          OR anchor IN ('otintro', 'pentintro', 'histintro', 'wisintro', 'prophintro', 'timeintro', 'ntintro', 'gospintro', 'lettintro', 'harmony', 'weights')
+       ORDER BY id`,
+    )
+  },
   async mapImage(anchor: string) {
     await ready
     const r = one<{ type: string; data: Uint8Array }>('SELECT type, data FROM map_images WHERE anchor = ? LIMIT 1', [anchor])

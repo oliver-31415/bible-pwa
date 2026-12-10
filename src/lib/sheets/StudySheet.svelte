@@ -8,12 +8,14 @@
   import Sheet from '../ui/Sheet.svelte'
   import Segmented from '../ui/Segmented.svelte'
   import MapPager from './MapPager.svelte'
+  import ArticleContents from './ArticleContents.svelte'
+  import ChartPicture from './ChartPicture.svelte'
   import { db } from '../db/client.svelte'
   import { nav, type SheetRequest, type StudyPlace } from '../nav.svelte'
   import { reader } from '../reader.svelte'
   import { passageLabel, reference, spanLabel } from '../labels'
-  import { getBook } from '../data/books'
   import { sanitize, linkClick, verseLink, crossRefCodes, footnoteLead, unlinkLead, indexSubject } from '../rich'
+  import { contentsOf, isChart, isEssay, partOf, placeOf, byline, type Contents } from '../contents'
   import { CROSS_REFERENCE, FOOTNOTE, type Article, type PassageWithTags, type StudyNote, type VerseMark } from '../types'
 
   let { request, onclose }: { request: Extract<SheetRequest, { kind: 'study' }>; onclose: () => void } = $props()
@@ -50,7 +52,7 @@
   let history = $state<string[]>([])
   let article = $state<Article | null>(null)
   let maps = $state<Article[]>([])
-  let contents = $state<{ essays: Article[]; charts: Article[] } | null>(null)
+  let contents = $state<Contents | null>(null)
   let mapIndex = $state(0)
   const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
 
@@ -102,10 +104,15 @@
         mapIndex = Math.max(0, m.findIndex((x) => x.anchor === a))
       })
     }
-    if (a === '@articles') {
-      Promise.all([db.articleTitles('art'), db.articleTitles('sbcht')]).then(([e, c]) => {
-        contents = { essays: e.filter((x) => /^art\d+$/.test(x.anchor)), charts: c.filter((x) => x.title.trim()) }
+    // The contents pages, and where an open article stands among them.
+    if (!contents && !a.startsWith('conc') && !a.startsWith('map')) {
+      Promise.all([db.contents(), db.articleTitles('map')]).then(([c, m]) => {
+        contents = contentsOf(c)
+        if (!maps.length) maps = m
       })
+    }
+    if (a.startsWith('@')) {
+      // A contents page.
     } else if (a !== 'maps' && !a.startsWith('map')) {
       db.article(a).then(async (x) => {
         article = x
@@ -130,6 +137,8 @@
   const shownTab = $derived(tabs.includes(tab) ? tab : tabs[0] ?? 'notes')
   const several = $derived(new Set(footnotes.map((m) => m.translationId)).size > 1)
   const isMap = $derived(!!anchor && anchor !== 'maps' && anchor.startsWith('map'))
+  /** An article or chart is open: its full title heads the page, as long titles don't fit the bar. */
+  const reading = $derived(!!anchor && !anchor.startsWith('@') && anchor !== 'maps' && !isMap)
 
   function openArticle(a: string) {
     if (anchor) history = [...history, anchor]
@@ -144,7 +153,7 @@
     const name =
       prev == null ? (ref ? reference(ref.book, ref.chapter, start, end) : '')
       : prev === 'maps' ? 'Maps'
-      : prev === '@articles' ? 'Articles'
+      : prev.startsWith('@') ? PAGE_TITLES[prev]
       : prev.startsWith('conc') ? 'Index'
       : ''
     return name && name.length <= 14 ? name : 'Back'
@@ -199,14 +208,33 @@
   const title = $derived.by(() => {
     if (!anchor) return ref ? reference(ref.book, ref.chapter, start, end) : ''
     if (anchor === 'maps') return 'Maps'
-    if (anchor === '@articles') return 'Articles'
+    if (anchor.startsWith('@')) return PAGE_TITLES[anchor] ?? ''
     if (isMap) return (maps[mapIndex]?.title ?? '').replace(/^Map \d+:\s*/, '')
     if (anchor.startsWith('conc')) return indexSubject(article?.title ?? '').subject
     return article?.title ?? ''
   })
 
-  const chartBook = /^sbcht(?:intro)?(\d{2})/
-  const bookOf = (a: Article) => Number(chartBook.exec(a.anchor)?.[1] ?? 0)
+  const PAGE_TITLES: Record<string, string> = { '@articles': 'Articles', '@intros': 'Introductions', '@essays': 'Essays', '@charts': 'Charts' }
+
+  /** Where an open article stands: the verse a chart sits beside, an essay's place in the series, a book's part. */
+  const context = $derived.by((): { text: string; link?: { label: string; href: string }; byline?: boolean } | null => {
+    if (!anchor || !article || !contents) return null
+    if (isChart(article)) {
+      const p = placeOf(anchor)
+      if (!p.href) return null
+      return { text: p.href.startsWith('bible:v/') ? 'Chart beside' : 'Chart in the', link: { label: p.href.startsWith('bible:v/') ? p.at : p.at.replace(/^Introduction/, 'introduction'), href: p.href } }
+    }
+    if (isEssay(article)) {
+      const i = contents.essays.findIndex((e) => e.anchor === anchor)
+      const by = byline(article.html)
+      return i >= 0 ? { text: `Essay ${i + 1} of ${contents.essays.length}${by ? ` · ${by}` : ''}`, byline: !!by } : null
+    }
+    const book = /^bk(\d+)$/.exec(anchor)
+    const part = book ? partOf(Number(book[1])) : undefined
+    const intro = part ? contents.intros.get(part.intro) : undefined
+    if (part && intro) return { text: 'Part of', link: { label: part.title.replace(/^The /, 'the '), href: `bible:a/${part.intro}` } }
+    return null
+  })
 
   /** Essay blocks with their kind: a paragraph that is nothing but bold text heads a section; italic, a subsection. */
   function blocks(html: string) {
@@ -236,7 +264,7 @@
         {#if back && anchor}
           <button class="back pressable" onclick={goBack}><ChevronLeft size={28} strokeWidth={2.2} /><span>{backLabel}</span></button>
         {/if}
-        <h2>{title}</h2>
+        <h2 class:vh={reading}>{title}</h2>
         {#if back && anchor}<span class="balance"></span>{/if}
         {#if !anchor && ref && start === end && at >= 0 && verses.length > 1}
           <button class="arrow pressable" aria-label="Previous verse" disabled={at <= 0} onclick={() => step(verses[at - 1])}><ChevronLeft size={24} strokeWidth={2.2} /></button>
@@ -313,33 +341,26 @@
       </div>
     {:else if isMap && maps.length}
       <MapPager {maps} bind:index={mapIndex} />
-    {:else if anchor === '@articles' && contents}
-      {@const here = contents.charts.filter((c) => bookOf(c) === reader.current.book)}
-      {@const elsewhere = contents.charts.filter((c) => bookOf(c) !== reader.current.book)}
-      <div class="list">
-        {#each [...here, ...(contents.essays.length ? [{ label: 'Essays' }] : []), ...contents.essays, ...elsewhere] as a, i}
-          {#if 'label' in a}
-            <h3 class:first={i === 0}>{a.label}</h3>
-          {:else}
-            {@const prev = i > 0 ? [...here, ...(contents.essays.length ? [{ label: 'Essays' }] : []), ...contents.essays, ...elsewhere][i - 1] : null}
-            {#if a.anchor.startsWith('sbcht') && (!prev || 'label' in prev || !prev.anchor.startsWith('sbcht') || bookOf(prev) !== bookOf(a))}
-              <h3 class:first={i === 0}>Charts · {bookOf(a) ? getBook(bookOf(a)).name : ''}</h3>
-            {/if}
-            <button class="item row-press" onclick={() => openArticle(a.anchor)}>{a.title}</button>
-          {/if}
-        {/each}
-      </div>
+    {:else if anchor?.startsWith('@') && contents}
+      <ArticleContents page={anchor as '@articles'} {contents} book={reader.current.book} maps={maps.length} onopen={openArticle} />
     {:else if article}
+      <h1 class="doc-title">{title}</h1>
       {#if anchor?.startsWith('conc')}
         {@const a = article}
         <button class="make pressable" onclick={async () => { const id = await db.topicFromIndex(a, indexSubject(a.title).subject); sheet.dismiss(); nav.push({ kind: 'topic', tagId: id }) }}>Make a Topic</button>
       {/if}
+      {#if context}
+        <p class="context">{context.text}{#if context.link}{' '}<button class="pressable" onclick={() => onLink(context.link!.href)}>{context.link.label}</button>{/if}</p>
+      {/if}
+      {#if article.html.startsWith('map:')}
+        <ChartPicture anchor={article.anchor} title={article.title} />
+      {/if}
       <div class="article" onclick={(e) => linkClick(e, onLink)} role="presentation">
-        {#each blocks(article.html) as b, i}
+        {#each article.html.startsWith('map:') ? [] : blocks(article.html) as b, i}
           {#if b.kind === 'heading'}
             <h4 class:first={i === 0}>{b.el.textContent}</h4>
           {:else if b.kind === 'subheading' && i === 0}
-            <p class="byline">{b.el.textContent}</p>
+            {#if !context?.byline}<p class="byline">{b.el.textContent}</p>{/if}
           {:else if b.kind === 'subheading'}
             <h5>{b.el.textContent}</h5>
           {:else}
@@ -385,6 +406,10 @@
   .item { position: relative; display: flex; align-items: baseline; width: calc(100% + 40px); margin: 0 -20px; text-align: left; padding: 12px 20px; font: var(--t-body); }
   .item + .item::before { content: ''; position: absolute; top: 0; left: 20px; right: 0; height: 0.5px; background: var(--separator); }
   .no { width: 32px; flex: none; font: var(--t-subhead); color: var(--label-2); }
+  .doc-title { font: var(--t-title2); letter-spacing: -0.01em; margin: 0 0 6px; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .context { margin: 0 0 14px; font: var(--t-subhead); color: var(--label-2); }
+  .context button { font: inherit; font-weight: 600; color: var(--tint); }
   .make { display: block; margin-bottom: 14px; padding: 10px 16px; border-radius: 12px; background: var(--fill-3); color: var(--tint); font: var(--t-headline); }
   .article h4 { font: var(--t-headline); margin: 24px 0 0; }
   .article h4.first { margin-top: 0; }

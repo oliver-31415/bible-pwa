@@ -82,7 +82,10 @@ const NIV_FOOTNOTE_KEY = /^fn\d{8}[a-z]+$/
 const ESV_FOOTNOTE_KEY = /^f\d+-\d+$/
 
 const ARTICLE_ID = /^art\d+$/
-const MAP_OR_INTRO = /^(map\d+|bk\d+)$/
+const SECTION_INTRO_FILE = /id="(otintro|pentintro|histintro|wisintro|prophintro|timeintro|ntintro|gospintro|lettintro|weights)"/
+/** The study Bible's introductions to the testaments and their parts, and its table of weights and measures. */
+const SECTION_INTRO = /^(otintro|pentintro|histintro|wisintro|prophintro|timeintro|ntintro|gospintro|lettintro|weights)$/
+const MAP_OR_INTRO = /^(map\d+|bk\d+|otintro|pentintro|histintro|wisintro|prophintro|timeintro|ntintro|gospintro|lettintro|weights)$/
 const CHAPTER_ANCHOR = /^ch\d{5}$/
 const NOTE_ID = /^com(\d{2})(\d{3})(\d{3})(?:-\d+)?$/
 
@@ -764,15 +767,22 @@ function parseNotes(
   }
 
   const hasIntro = html.includes('id="bk')
+  const hasSectionIntro = SECTION_INTRO_FILE.test(html)
   const hasNotesOrArticles =
     html.includes('class="com"') || html.includes('class="sidebar"') || html.includes('id="art')
-  if (!hasIntro && !hasNotesOrArticles) return
+  if (!hasIntro && !hasSectionIntro && !hasNotesOrArticles) return
 
   // Drop images and endnote calls (removing enclosing `sup` before `a.enref`).
   if (html.includes('enref')) {
     for (const sup of Array.from(doc.querySelectorAll('sup'))) {
       if (sup.querySelector('a.enref') !== null) sup.remove()
     }
+  }
+  // A few charts are drawn as a picture; it's kept like a map's, by its path inside the EPUB.
+  const chartImages = new Map<string, string>()
+  for (const img of Array.from(doc.querySelectorAll('div.sidebar[id^="sbcht"] img'))) {
+    const id = img.closest('div.sidebar')?.getAttribute('id') ?? ''
+    if (!chartImages.has(id)) chartImages.set(id, resolvePath(entry, img.getAttribute('src') ?? ''))
   }
   for (const drop of Array.from(doc.querySelectorAll('img, a.enref, a.enref1'))) drop.remove()
 
@@ -793,6 +803,24 @@ function parseNotes(
         title,
         html: noteHtml(intro, true),
       })
+    }
+  }
+
+  // Introductions to the testaments and their parts ("Introduction to the Old Testament", "The Pentateuch"):
+  // a title, the author, then sections like a book introduction's.
+  if (hasSectionIntro) {
+    for (const intro of Array.from(doc.querySelectorAll('div.chapter[id]'))) {
+      const anchor = intro.getAttribute('id') ?? ''
+      if (!SECTION_INTRO.test(anchor)) continue
+      const title = Array.from(intro.querySelectorAll('p.cs, p.cs1, p.ct, p.ctfm')).map(elText).join(' ')
+      for (const drop of Array.from(intro.querySelectorAll('p.cs, p.cs1, p.ct, p.ctfm, div.figure, div.figure1'))) drop.remove()
+      for (const au of Array.from(intro.querySelectorAll('p.au, p.au1'))) {
+        const ital = doc.createElement('i')
+        while (au.firstChild) ital.appendChild(au.firstChild)
+        au.appendChild(ital)
+      }
+      markHeadings(intro, doc)
+      acc.articles.push({ translationId: 0, anchor, title, html: noteHtml(intro, true) })
     }
   }
 
@@ -827,11 +855,13 @@ function parseNotes(
       for (const sbo of Array.from(el.querySelectorAll('p.sbo'))) {
         if (elText(sbo).startsWith('Go to ')) sbo.remove()
       }
+      const body = noteHtml(el, true)
+      const picture = chartImages.get(anchor)
       acc.articles.push({
         translationId: 0,
         anchor,
         title,
-        html: noteHtml(el, true),
+        html: picture && !body.replace(/<[^>]*>/g, '').trim() ? `img:${picture}` : body,
       })
       continue
     }
@@ -900,6 +930,7 @@ export async function parseEpub(
           head.includes('id="art') ||
           head.includes('class="en"') ||
           head.includes('id="bk') ||
+          SECTION_INTRO_FILE.test(head) ||
           head.includes('id="map') ||
           head.includes('id="conc')
         ) {
