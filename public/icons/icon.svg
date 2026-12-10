@@ -1,8 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="512" height="512">
-  <!-- The Android icon's open book and ribbon, full-bleed: iOS rounds the corners itself. -->
-  <rect x="18" y="18" width="72" height="72" fill="#4F378A"/>
-  <path fill="#FFF4D6" d="M54,40 C47,35 38,34 30,35.5 L30,72 C38,70.5 47,71.5 54,76 Z"/>
-  <path fill="#FFF4D6" d="M54,40 C61,35 70,34 78,35.5 L78,72 C70,70.5 61,71.5 54,76 Z"/>
-  <path fill="#000" fill-opacity="0.2" d="M53,40 L55,40 L55,76 L53,76 Z"/>
-  <path fill="#E8A93B" d="M64,36 L70,35.4 L70,52 L67,49 L64,52 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512">
+  <!-- The Android icon: a line-drawn Bible with a cross and ribbon on sage, full-bleed (iOS rounds the corners
+       itself) and inside the maskable safe zone. -->
+  <rect width="108" height="108" fill="#8FAA88"/>
+  <g transform="translate(54 54) scale(1.1) translate(-57 -56.5)" fill="none" stroke="#FFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M37 75 V35 Q37 28 44 28 H76 V70"/>
+    <path d="M76 70 H42 A5 5 0 0 0 42 80 H77.5 Q75.5 76.5 76 70"/>
+    <path d="M45 28 V70"/>
+    <path d="M46 75 H72.5"/>
+    <path d="M48 75 V85 L51.5 82.4 L55 85 V80"/>
+    <path d="M58 36.5 H63 V42 H69 V47.5 H63 V63 H58 V47.5 H52 V42 H58 Z"/>
+  </g>
 </svg>
