@@ -81,7 +81,9 @@ export interface Contents {
 }
 
 /** Sorts the study Bible's articles (titles and the opening of each) into its contents. */
-export function contentsOf(articles: Article[]): Contents {
+export function contentsOf(all: Article[]): Contents {
+  // A second study Bible repeats the anchors; the first imported is used.
+  const articles = all.filter((a, i) => all.findIndex((b) => b.anchor === a.anchor) === i)
   const intros = new Map(articles.filter((a) => /^bk\d+$/.test(a.anchor) || PARTS.some((p) => p.intro === a.anchor)).map((a) => [a.anchor, a]))
   const essays = articles.filter(isEssay)
   const charts = articles

@@ -184,7 +184,8 @@ export function titleCase(s: string): string {
     .split(' ')
     .map((w, i) => {
       if (i > 0 && MINOR_WORDS.has(w)) return w
-      return w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w
+      // The first letter, after any opening quote ("“Signs and Wonders”").
+      return w.replace(/\p{L}/u, (c) => c.toUpperCase())
     })
     .join(' ')
 }

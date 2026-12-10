@@ -87,7 +87,7 @@ describe('mapStitcher', () => {
   it.skipIf(!hasNiv)('places all 14 NIV maps (56 quarters) under MAX_ERROR', async () => {
     const bytes = readFileSync(nivPath)
     const parsed = await parseEpub(bytes, { parseHtml })
-    const maps = parsed.articles.filter((a) => a.html.startsWith('img:'))
+    const maps = parsed.articles.filter((a) => a.anchor.startsWith('map') && a.html.startsWith('img:'))
     expect(maps).toHaveLength(14)
 
     const zip = await JSZip.loadAsync(bytes)

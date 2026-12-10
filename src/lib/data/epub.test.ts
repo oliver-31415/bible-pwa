@@ -37,6 +37,7 @@ describe('epub helpers', () => {
     expect(titleCase('BELIEVERS AND UNBELIEVERS')).toBe('Believers and Unbelievers')
     expect(titleCase('A MATTER OF THE HEART')).toBe('A Matter of the Heart')
     expect(titleCase('Already Mixed Case ')).toBe('Already Mixed Case')
+    expect(titleCase('STRUCTURAL FEATURES OF THE “SIGNS AND WONDERS” NARRATIVE')).toBe('Structural Features of the “Signs and Wonders” Narrative')
   })
 
   it('splits topical index subjects and related forms', () => {
@@ -234,7 +235,7 @@ describe('real EPUB integration', () => {
 
     const xr = bible.marks.filter((m) => m.kind === CROSS_REFERENCE)
     const fn = bible.marks.filter((m) => m.kind === FOOTNOTE)
-    const maps = bible.articles.filter((a) => a.html.startsWith('img:'))
+    const maps = bible.articles.filter((a) => a.anchor.startsWith('map') && a.html.startsWith('img:'))
     const noteBooks = new Set(bible.notes.map((n) => n.book))
     const byKind = new Map<string, number>()
     for (const a of bible.articles) {
