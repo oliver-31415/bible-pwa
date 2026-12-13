@@ -1,0 +1,96 @@
+Bible Atlas Data & Map Assets — Third-Party Licenses and Attributions
+
+The bundled atlas assets under assets/atlas/ (atlas.json.gz, geo.json.gz,
+relief.webp, and relief_levant.webp) are derived from the open datasets
+listed below. No copyrighted scripture text is included in any atlas asset.
+
+
+-----------------------------------------------------------
+1. OpenBible.info Bible Geocoding Data
+-----------------------------------------------------------
+Source:  https://www.openbible.info/geo/
+Repo:    https://github.com/openbibleinfo/Bible-Geocoding-Data
+Use:     Biblical place names, coordinates, modern site identifications,
+         confidence scores, alternative identifications, and verse references
+         (ancient.jsonl and modern.jsonl only; OpenStreetMap geometry files
+         are excluded).
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Attribution:
+  Bible Geocoding Data by OpenBible.info (Stephen Smith), licensed under
+  CC BY 4.0.
+
+
+-----------------------------------------------------------
+2. Theographic Bible Metadata
+-----------------------------------------------------------
+Source:  https://viz.bible/
+Repo:    https://github.com/robertrouse/theographic-bible-metadata
+Use:     Biblical events, story ordering, event-to-verse and event-to-place
+         links (events.json, places.json, verses.json metadata only; no Bible
+         verse text or dictionary prose is included).
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+         https://creativecommons.org/licenses/by-sa/4.0/
+
+Attribution:
+  Theographic Bible Metadata by Robert Rouse (viz.bible), licensed under
+  CC BY-SA 4.0. Event metadata in atlas.json.gz derived from this dataset
+  is shared under CC BY-SA 4.0.
+
+
+-----------------------------------------------------------
+3. Natural Earth (1:10m Physical Vectors)
+-----------------------------------------------------------
+Source:  https://www.naturalearthdata.com/
+Files:   ne_10m_land, ne_10m_lakes, ne_10m_rivers_lake_centerlines
+Use:     Regional world land polygons, inland sea holes, lakes, and major
+         rivers for lon -10..60, lat 10..48 in geo.json.gz.
+License: Public Domain (CC0 / No Rights Reserved)
+         https://www.naturalearthdata.com/about/terms-of-use/
+
+Attribution:
+  Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com.
+
+
+-----------------------------------------------------------
+4. GSHHG — Global Self-consistent, Hierarchical, High-resolution Geography
+   Database (Version 2.3.7, including WDBII)
+-----------------------------------------------------------
+Source:  https://www.soest.hawaii.edu/pwessel/gshhg/
+Mirror:  https://github.com/GenericMappingTools/gshhg-gmt
+Files:   GSHHS_f_L1 (full-resolution shoreline), GSHHS_f_L2 (lakes),
+         WDBII_river_f_L01..L08 (rivers and intermittent wadis)
+Use:     Higher-detail Levant coastline, Sea of Galilee, Dead Sea, Jordan
+         River, and regional wadis (lon 33.0..37.5, lat 29.0..34.5) in
+         geo.json.gz.
+License: GNU Lesser General Public License, Version 3 (LGPL-3.0)
+         https://www.gnu.org/licenses/lgpl-3.0.html
+
+Attribution:
+  Wessel, P., and W. H. F. Smith (1996), A global, self-consistent,
+  hierarchical, high-resolution shoreline database, J. Geophys. Res.,
+  101(B4), 8741-8743.
+
+
+-----------------------------------------------------------
+5. Mapzen / AWS Open Data Terrain Tiles (Terrarium DEM)
+-----------------------------------------------------------
+Source:  https://registry.opendata.aws/terrain-tiles/
+Docs:    https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+Use:     Digital elevation data (zoom 7 for regional map; zoom 10 for Levant)
+         used to compute NW-illuminated Web Mercator hillshade rasters
+         (relief.webp and relief_levant.webp).
+License: Public Domain / Open Government Data (composite open elevation
+         sources; see per-source attributions below).
+
+Required source attributions for covered region (lon -10..60, lat 10..48):
+  * Mapzen / Tilezen Terrain Tiles hosted on Registry of Open Data on AWS.
+  * Global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological
+    Survey (Public Domain).
+  * Global ETOPO1 terrain data, U.S. National Oceanic and Atmospheric
+    Administration (Public Domain).
+  * Europe terrain data produced using Copernicus data and information funded
+    by the European Union - EU-DEM layers.
+  * Austria terrain data (C) offene Daten Oesterreichs - Digitales
+    Gelaendemodell (DGM) Oesterreich (CC BY 4.0).

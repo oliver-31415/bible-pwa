@@ -1,0 +1,989 @@
+/**
+ * Pure Canvas 2D renderer for the biblical atlas: Web Mercator projection, base vectors (world + fine Levant),
+ * hillshade relief, Catmull-Rom journey routes with direction arrows, and collision-free place labels.
+ * All coordinates in `renderMap` are in CSS pixels; the backing canvas is scaled by `devicePixelRatio`.
+ */
+
+import { atlasAssetUrl, type AtlasGeo, type GeoLayer, type Journey, type Place } from './atlas'
+
+export const UNITS = 4096
+export const WEST = -10
+export const EAST = 60
+export const NORTH = 48
+export const SOUTH = 10
+/** Finer coastlines, lakes and rivers of the land of Israel (west, south, east, north). */
+export const LEVANT: readonly [number, number, number, number] = [33.0, 29.0, 37.5, 34.5]
+
+function mx(lon: number): number {
+  return (lon + 180) / 360
+}
+
+function my(lat: number): number {
+  return 0.5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI)
+}
+
+const OX = mx(WEST)
+const OY = my(NORTH)
+
+export function u(lon: number): number {
+  return (mx(lon) - OX) * UNITS
+}
+
+export function v(lat: number): number {
+  return (my(lat) - OY) * UNITS
+}
+
+export const MAP_LEFT = u(WEST)
+export const MAP_RIGHT = u(EAST)
+export const MAP_TOP = v(NORTH)
+export const MAP_BOTTOM = v(SOUTH)
+export const MAP_WIDTH = MAP_RIGHT - MAP_LEFT
+export const MAP_HEIGHT = MAP_BOTTOM - MAP_TOP
+
+export interface Camera {
+  readonly x: number
+  readonly y: number
+  readonly scale: number
+}
+
+export interface Rect {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
+export interface HitTarget {
+  readonly place: Place
+  readonly rect: Rect
+}
+
+export interface MapColors {
+  readonly sea: string
+  readonly land: string
+  readonly coast: string
+  readonly river: string
+  readonly marker: string
+  readonly label: string
+  readonly quiet: string
+  readonly halo: string
+  readonly shade: number
+  readonly uiFont: string
+  readonly readingFont: string
+}
+
+function parseRgb(input: string): [number, number, number] | null {
+  const s = input.trim()
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s)?.[1]
+  if (hex) {
+    const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex
+    return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)]
+  }
+  const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(s)
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3])]
+  return null
+}
+
+export function mixColor(a: string, b: string, t: number): string {
+  const ca = parseRgb(a) ?? [128, 128, 128]
+  const cb = parseRgb(b) ?? [128, 128, 128]
+  const r = Math.round(ca[0] + (cb[0] - ca[0]) * t)
+  const g = Math.round(ca[1] + (cb[1] - ca[1]) * t)
+  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t)
+  return `rgb(${r}, ${g}, ${bl})`
+}
+
+export function withAlpha(color: string, alpha: number): string {
+  const c = parseRgb(color)
+  if (!c) return color
+  return `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha})`
+}
+
+/** Reads the app's current CSS variables to build a cohesive light/dark/paper map palette. */
+export function readMapColors(dark: boolean): MapColors {
+  const css = getComputedStyle(document.documentElement)
+  const get = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
+
+  const bg = get('--bg', dark ? '#121214' : '#ffffff')
+  const bgGrouped = get('--bg-grouped', dark ? '#000000' : '#f2f2f7')
+  const bgElevated = get('--bg-elevated', dark ? '#1c1c1e' : '#ffffff')
+  const tint = get('--tint', dark ? '#9f85d4' : '#6b4e9b')
+  const label = get('--label', dark ? '#ffffff' : '#000000')
+  const quiet = get('--label-2', dark ? 'rgba(235, 235, 245, 0.6)' : 'rgba(60, 60, 67, 0.6)')
+  const coast = get('--separator-opaque', dark ? '#38383a' : '#c6c6c8')
+  const uiFont = get('--font-ui', '-apple-system, BlinkMacSystemFont, system-ui, sans-serif')
+  const readingFont = get('--font-reading', "'Literata', Georgia, serif")
+
+  const land = dark ? bgElevated : bg
+  const sea = dark ? mixColor(bgElevated, tint, 0.22) : mixColor(bgGrouped, tint, 0.16)
+  const river = dark ? mixColor(bgElevated, tint, 0.55) : mixColor(bgGrouped, tint, 0.45)
+
+  return {
+    sea,
+    land,
+    coast,
+    river,
+    marker: tint,
+    label,
+    quiet,
+    halo: land,
+    shade: dark ? 0.72 : 0.48,
+    uiFont,
+    readingFont,
+  }
+}
+
+export interface LayerPaths {
+  readonly land: Path2D
+  readonly lakes: Path2D
+  readonly rivers: Path2D
+}
+
+export class MapPaths {
+  readonly world: LayerPaths
+  readonly levant: LayerPaths
+  readonly hasLevant: boolean
+
+  constructor(geo: AtlasGeo) {
+    this.world = buildLayerPaths(geo.world)
+    this.levant = buildLayerPaths(geo.levant)
+    this.hasLevant = geo.levant.land.length > 0
+  }
+}
+
+function addRing(path: Path2D, ring: readonly number[], close: boolean) {
+  if (ring.length < 4) return
+  path.moveTo(u(ring[0] / 1000), v(ring[1] / 1000))
+  for (let i = 2; i + 1 < ring.length; i += 2) {
+    path.lineTo(u(ring[i] / 1000), v(ring[i + 1] / 1000))
+  }
+  if (close) path.closePath()
+}
+
+function buildLayerPaths(layer: GeoLayer): LayerPaths {
+  const land = new Path2D()
+  for (const r of layer.land) addRing(land, r, true)
+  for (const r of layer.holes) addRing(land, r, true)
+
+  const lakes = new Path2D()
+  for (const r of layer.lakes) addRing(lakes, r, true)
+
+  const rivers = new Path2D()
+  for (const r of layer.rivers) addRing(rivers, r, false)
+
+  return { land, lakes, rivers }
+}
+
+interface Vec2 {
+  readonly x: number
+  readonly y: number
+}
+
+/**
+ * A journey's route in map units: Catmull-Rom cubic Bézier curve through its stops and unnamed waypoints,
+ * the portion travelled up to `step`, and midpoint/tangent sampling for leg direction arrows.
+ */
+export class JourneyRoute {
+  readonly journey: Journey
+  readonly step: number
+  readonly points: readonly Vec2[]
+  readonly at: readonly number[]
+  private readonly c1: readonly Vec2[]
+  private readonly c2: readonly Vec2[]
+  private readonly samples: readonly (readonly Vec2[])[]
+  readonly whole: Path2D
+  readonly travelled: Path2D | null
+
+  constructor(journey: Journey, step: number) {
+    this.journey = journey
+    this.step = step
+    this.points = journey.stops.map((s) => ({ x: u(s.lon), y: v(s.lat) }))
+    this.at = journey.namedAt
+
+    const n = this.points.length - 1
+    const c1: Vec2[] = new Array(n)
+    const c2: Vec2[] = new Array(n)
+    for (let i = 0; i < n; i++) {
+      const pPrev = this.points[i - 1] ?? this.points[i]
+      const p0 = this.points[i]
+      const p1 = this.points[i + 1]
+      const pNext = this.points[i + 2] ?? this.points[i + 1]
+      const span = Math.hypot(p1.x - p0.x, p1.y - p0.y)
+      const h1 = clampHandle((p1.x - pPrev.x) / 6, (p1.y - pPrev.y) / 6, span)
+      const h2 = clampHandle((pNext.x - p0.x) / 6, (pNext.y - p0.y) / 6, span)
+      c1[i] = { x: p0.x + h1.x, y: p0.y + h1.y }
+      c2[i] = { x: p1.x - h2.x, y: p1.y - h2.y }
+    }
+    this.c1 = c1
+    this.c2 = c2
+
+    const samples: Vec2[][] = new Array(n)
+    for (let i = 0; i < n; i++) {
+      const seg: Vec2[] = new Array(9)
+      for (let k = 0; k <= 8; k++) seg[k] = this.point(i, k / 8)
+      samples[i] = seg
+    }
+    this.samples = samples
+
+    this.whole = this.buildPath(n)
+    this.travelled = step > 0 ? this.buildPath(this.at[step]) : null
+  }
+
+  private buildPath(segments: number): Path2D {
+    const path = new Path2D()
+    if (this.points.length === 0) return path
+    path.moveTo(this.points[0].x, this.points[0].y)
+    for (let i = 0; i < segments; i++) {
+      path.bezierCurveTo(
+        this.c1[i].x,
+        this.c1[i].y,
+        this.c2[i].x,
+        this.c2[i].y,
+        this.points[i + 1].x,
+        this.points[i + 1].y,
+      )
+    }
+    return path
+  }
+
+  point(i: number, t: number): Vec2 {
+    const m = 1 - t
+    const p0 = this.points[i]
+    const p1 = this.points[i + 1]
+    const a = this.c1[i]
+    const b = this.c2[i]
+    return {
+      x: p0.x * m * m * m + a.x * 3 * m * m * t + b.x * 3 * m * t * t + p1.x * t * t * t,
+      y: p0.y * m * m * m + a.y * 3 * m * m * t + b.y * 3 * m * t * t + p1.y * t * t * t,
+    }
+  }
+
+  direction(i: number, t: number): Vec2 {
+    const m = 1 - t
+    const p0 = this.points[i]
+    const p1 = this.points[i + 1]
+    const a = this.c1[i]
+    const b = this.c2[i]
+    const dx = (a.x - p0.x) * 3 * m * m + (b.x - a.x) * 6 * m * t + (p1.x - b.x) * 3 * t * t
+    const dy = (a.y - p0.y) * 3 * m * m + (b.y - a.y) * 6 * m * t + (p1.y - b.y) * 3 * t * t
+    const len = Math.hypot(dx, dy)
+    return len === 0 ? { x: 1, y: 0 } : { x: dx / len, y: dy / len }
+  }
+
+  /** Segment index, parameter `t`, and leg length in map units halfway between stop indices `a` and `b`. */
+  middle(a: number, b: number): [number, number, number] {
+    let total = 0
+    for (let i = a; i < b; i++) {
+      const seg = this.samples[i]
+      for (let k = 1; k <= 8; k++) {
+        total += Math.hypot(seg[k].x - seg[k - 1].x, seg[k].y - seg[k - 1].y)
+      }
+    }
+    let left = total / 2
+    for (let i = a; i < b; i++) {
+      const seg = this.samples[i]
+      for (let k = 1; k <= 8; k++) {
+        const piece = Math.hypot(seg[k].x - seg[k - 1].x, seg[k].y - seg[k - 1].y)
+        if (piece >= left && piece > 0) return [i, (k - 1 + left / piece) / 8, total]
+        left -= piece
+      }
+    }
+    return [b - 1, 1, total]
+  }
+}
+
+function clampHandle(dx: number, dy: number, span: number): Vec2 {
+  const len = Math.hypot(dx, dy)
+  const most = span * 0.4
+  if (len <= most || len === 0) return { x: dx, y: dy }
+  const k = most / len
+  return { x: dx * k, y: dy * k }
+}
+
+/** Module-level cache for decoded hillshade images, so reopening Atlas is instant. */
+const reliefCache = new Map<string, HTMLImageElement>()
+
+export function loadRelief(assetPath: string, onReady: () => void): HTMLImageElement | null {
+  const cached = reliefCache.get(assetPath)
+  if (cached) {
+    if (cached.complete && cached.naturalWidth > 0) return cached
+    cached.addEventListener('load', onReady, { once: true })
+    return null
+  }
+  const img = new Image()
+  img.decoding = 'async'
+  img.addEventListener('load', onReady, { once: true })
+  img.src = atlasAssetUrl(assetPath)
+  reliefCache.set(assetPath, img)
+  return img.complete && img.naturalWidth > 0 ? img : null
+}
+
+/** "Mountain · Today Jebel Musa · Uncertain site", from what the atlas knows of a place. */
+export function placeSubtitle(p: Place): string {
+  const parts: string[] = []
+  if (p.kind === 'water') parts.push('Water')
+  else if (p.kind === 'region') parts.push('Region')
+  else if (p.kind === 'mountain') parts.push('Mountain')
+
+  if (p.modern.trim() && p.modern !== p.name && p.kind !== 'region' && p.kind !== 'water') {
+    parts.push(`Today ${p.modern}`)
+  }
+  if (!p.located) parts.push('Site unknown')
+  else if (p.uncertain) parts.push('Uncertain site')
+  return parts.join(' · ')
+}
+
+export function clampScale(scale: number, width: number, height: number): number {
+  if (width <= 0 || height <= 0) return scale
+  const fill = Math.max(width / MAP_WIDTH, height / MAP_HEIGHT)
+  return Math.min(fill * 400, Math.max(fill, scale))
+}
+
+/** Keeps the view strictly inside the atlas bounds and guards against any non-finite camera values. */
+export function clampCamera(
+  x: number,
+  y: number,
+  scale: number,
+  width: number,
+  height: number,
+  fallback: Camera | null,
+): Camera {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(scale) || scale <= 0) {
+    return fallback ?? { x: u(30), y: v(32), scale: 1 }
+  }
+  if (width <= 0 || height <= 0) return { x, y, scale }
+  const s = clampScale(scale, width, height)
+  const halfW = width / 2 / s
+  const halfH = height / 2 / s
+  const inside = (c: number, lo: number, hi: number, half: number) =>
+    hi - lo <= half * 2 ? (lo + hi) / 2 : Math.min(hi - half, Math.max(lo + half, c))
+  return {
+    x: inside(x, MAP_LEFT, MAP_RIGHT, halfW),
+    y: inside(y, MAP_TOP, MAP_BOTTOM, halfH),
+    scale: s,
+  }
+}
+
+export function fitBounds(
+  west: number,
+  south: number,
+  east: number,
+  north: number,
+  width: number,
+  height: number,
+  topInset: number,
+  bottomInset = 0,
+  fallback: Camera | null = null,
+): Camera {
+  const w = Math.max(u(east) - u(west), 0.02)
+  const h = Math.max(v(south) - v(north), 0.02)
+  const inset = Math.min(topInset, height * 0.35)
+  const below = Math.min(bottomInset, height * 0.45)
+  const availH = Math.max(1, height - inset - below)
+  const s = clampScale(Math.min(width / w, availH / h) * 0.86, width, height)
+  return clampCamera(
+    (u(west) + u(east)) / 2,
+    (v(north) + v(south)) / 2 - inset / 2 / s + below / 2 / s,
+    s,
+    width,
+    height,
+    fallback,
+  )
+}
+
+function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+
+export interface RenderInput {
+  ctx: CanvasRenderingContext2D
+  width: number
+  height: number
+  dpr: number
+  camera: Camera
+  paths: MapPaths
+  geo: AtlasGeo
+  colors: MapColors
+  relief: HTMLImageElement | null
+  reliefLevant: HTMLImageElement | null
+  orderedPlaces: readonly Place[]
+  projected: ReadonlyMap<string, Vec2>
+  selected: Place | null
+  /** Every place in `orderedPlaces` matters (a chapter's places): mark each even where its name has no room. */
+  focused?: boolean
+  /** Height of the translucent header and chips over the top of the map, kept clear of labels. */
+  topInset?: number
+  eventPlaces: ReadonlySet<string>
+  alternatives: boolean
+  route: JourneyRoute | null
+  measureCache: Map<string, { w: number; h: number }>
+  drawn: HitTarget[]
+}
+
+export function renderMap(input: RenderInput): void {
+  const {
+    ctx,
+    width,
+    height,
+    dpr,
+    camera: c,
+    paths,
+    geo,
+    colors,
+    relief,
+    reliefLevant,
+    orderedPlaces,
+    projected,
+    selected,
+    focused = false,
+    topInset = 0,
+    eventPlaces,
+    alternatives,
+    route,
+    measureCache,
+    drawn,
+  } = input
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.globalAlpha = 1
+  ctx.setLineDash([])
+  ctx.fillStyle = colors.sea
+  ctx.fillRect(0, 0, width, height)
+
+  drawBase(ctx, width, height, c, paths, colors, relief, reliefLevant)
+
+  drawn.length = 0
+  if (route) drawJourney(ctx, width, height, c, route, colors, drawn)
+
+  drawLabels(
+    ctx,
+    width,
+    height,
+    c,
+    geo,
+    orderedPlaces,
+    projected,
+    selected,
+    eventPlaces,
+    alternatives && !route,
+    colors,
+    measureCache,
+    drawn,
+    route !== null,
+    focused,
+    topInset,
+  )
+}
+
+function toScreenX(c: Camera, width: number, x: number): number {
+  return (x - c.x) * c.scale + width / 2
+}
+
+function toScreenY(c: Camera, height: number, y: number): number {
+  return (y - c.y) * c.scale + height / 2
+}
+
+function drawBase(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  c: Camera,
+  p: MapPaths,
+  colors: MapColors,
+  relief: HTMLImageElement | null,
+  reliefLevant: HTMLImageElement | null,
+) {
+  const lLeft = toScreenX(c, width, u(LEVANT[0]))
+  const lTop = toScreenY(c, height, v(LEVANT[3]))
+  const lRight = toScreenX(c, width, u(LEVANT[2]))
+  const lBottom = toScreenY(c, height, v(LEVANT[1]))
+
+  const degAcross = (width / c.scale / MAP_WIDTH) * (EAST - WEST)
+  const fine =
+    p.hasLevant && degAcross < 7.0 && lRight > 0 && lLeft < width && lBottom > 0 && lTop < height
+
+  const drawLayer = (
+    l: LayerPaths,
+    img: HTMLImageElement | null,
+    west: number,
+    south: number,
+    east: number,
+    north: number,
+    edge?: Rect,
+  ) => {
+    const tx = width / 2 - c.x * c.scale
+    const ty = height / 2 - c.y * c.scale
+
+    ctx.save()
+    ctx.translate(tx, ty)
+    ctx.scale(c.scale, c.scale)
+    ctx.fillStyle = colors.land
+    ctx.fill(l.land, 'evenodd')
+    ctx.restore()
+
+    if (img && img.complete && img.naturalWidth > 0) {
+      drawRelief(ctx, width, height, c, img, west, south, east, north, colors.shade)
+    }
+
+    ctx.save()
+    ctx.translate(tx, ty)
+    ctx.scale(c.scale, c.scale)
+    ctx.fillStyle = colors.sea
+    ctx.fill(l.lakes)
+    ctx.strokeStyle = colors.river
+    ctx.lineWidth = 0.8 / c.scale
+    ctx.stroke(l.lakes)
+    ctx.lineWidth = 1.1 / c.scale
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.stroke(l.rivers)
+    ctx.restore()
+
+    ctx.save()
+    if (edge) {
+      ctx.beginPath()
+      ctx.rect(edge.left + 2, edge.top + 2, Math.max(0, edge.right - edge.left - 4), Math.max(0, edge.bottom - edge.top - 4))
+      ctx.clip()
+    }
+    ctx.translate(tx, ty)
+    ctx.scale(c.scale, c.scale)
+    ctx.strokeStyle = colors.coast
+    ctx.lineWidth = 0.7 / c.scale
+    ctx.stroke(l.land)
+    ctx.restore()
+  }
+
+  if (fine) {
+    if (!(lLeft <= 0 && lTop <= 0 && lRight >= width && lBottom >= height)) {
+      drawLayer(p.world, relief, WEST, SOUTH, EAST, NORTH)
+    }
+    const levantRect: Rect = { left: lLeft, top: lTop, right: lRight, bottom: lBottom }
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(lLeft, lTop, lRight - lLeft, lBottom - lTop)
+    ctx.clip()
+    ctx.fillStyle = colors.sea
+    ctx.fillRect(lLeft, lTop, lRight - lLeft, lBottom - lTop)
+    if (reliefLevant && reliefLevant.complete && reliefLevant.naturalWidth > 0) {
+      drawLayer(p.levant, reliefLevant, LEVANT[0], LEVANT[1], LEVANT[2], LEVANT[3], levantRect)
+    } else {
+      drawLayer(p.levant, relief, WEST, SOUTH, EAST, NORTH, levantRect)
+    }
+    ctx.restore()
+  } else {
+    drawLayer(p.world, relief, WEST, SOUTH, EAST, NORTH)
+  }
+}
+
+function drawRelief(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  c: Camera,
+  img: HTMLImageElement,
+  west: number,
+  south: number,
+  east: number,
+  north: number,
+  alpha: number,
+) {
+  const tlX = toScreenX(c, width, u(west))
+  const tlY = toScreenY(c, height, v(north))
+  const brX = toScreenX(c, width, u(east))
+  const brY = toScreenY(c, height, v(south))
+
+  const dstL = Math.max(0, tlX)
+  const dstT = Math.max(0, tlY)
+  const dstR = Math.min(width, brX)
+  const dstB = Math.min(height, brY)
+  if (dstR <= dstL || dstB <= dstT) return
+
+  const spanX = brX - tlX
+  const spanY = brY - tlY
+  if (spanX <= 0 || spanY <= 0) return
+
+  const sx = img.naturalWidth / spanX
+  const sy = img.naturalHeight / spanY
+  const x0 = Math.max(0, Math.min(img.naturalWidth - 1, Math.floor((dstL - tlX) * sx)))
+  const y0 = Math.max(0, Math.min(img.naturalHeight - 1, Math.floor((dstT - tlY) * sy)))
+  const x1 = Math.max(x0 + 1, Math.min(img.naturalWidth, Math.ceil((dstR - tlX) * sx)))
+  const y1 = Math.max(y0 + 1, Math.min(img.naturalHeight, Math.ceil((dstB - tlY) * sy)))
+
+  const left = tlX + x0 / sx
+  const top = tlY + y0 / sy
+  const dw = (x1 - x0) / sx
+  const dh = (y1 - y0) / sy
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(dstL, dstT, dstR - dstL, dstB - dstT)
+  ctx.clip()
+  ctx.globalAlpha = alpha
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'medium'
+  ctx.drawImage(img, x0, y0, x1 - x0, y1 - y0, left, top, dw, dh)
+  ctx.restore()
+}
+
+function drawJourney(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  c: Camera,
+  r: JourneyRoute,
+  colors: MapColors,
+  drawn: HitTarget[],
+) {
+  const px = 1 / c.scale
+  const dash = r.journey.uncertain ? [8 * px, 6 * px] : []
+  const faint = withAlpha(colors.marker, 0.4)
+
+  ctx.save()
+  ctx.translate(width / 2 - c.x * c.scale, height / 2 - c.y * c.scale)
+  ctx.scale(c.scale, c.scale)
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+
+  if (r.step < 0) {
+    ctx.setLineDash([])
+    ctx.strokeStyle = colors.halo
+    ctx.lineWidth = 7 * px
+    ctx.stroke(r.whole)
+
+    ctx.setLineDash(dash)
+    ctx.strokeStyle = colors.marker
+    ctx.lineWidth = 3 * px
+    ctx.stroke(r.whole)
+  } else {
+    ctx.setLineDash(dash)
+    ctx.strokeStyle = faint
+    ctx.lineWidth = 2.5 * px
+    ctx.stroke(r.whole)
+
+    if (r.travelled) {
+      ctx.setLineDash([])
+      ctx.strokeStyle = colors.halo
+      ctx.lineWidth = 7 * px
+      ctx.stroke(r.travelled)
+
+      ctx.setLineDash(dash)
+      ctx.strokeStyle = colors.marker
+      ctx.lineWidth = 3 * px
+      ctx.stroke(r.travelled)
+    }
+  }
+  ctx.restore()
+
+  // Direction arrow partway along each leg long enough on screen.
+  const head = 6
+  const upcomingArrow = mixColor(colors.halo, colors.marker, 0.5)
+  ctx.save()
+  ctx.lineJoin = 'round'
+  for (let leg = 0; leg < r.at.length - 1; leg++) {
+    const a = r.at[leg]
+    const b = r.at[leg + 1]
+    if (b <= a) continue
+    const [seg, t, length] = r.middle(a, b)
+    if (length * c.scale < 56) continue
+    const pt = r.point(seg, t)
+    const ox = toScreenX(c, width, pt.x)
+    const oy = toScreenY(c, height, pt.y)
+    const d = r.direction(seg, t)
+    const sx = -d.y
+    const sy = d.x
+
+    ctx.beginPath()
+    ctx.moveTo(ox + d.x * head, oy + d.y * head)
+    ctx.lineTo(ox - d.x * head * 0.7 + sx * head * 0.8, oy - d.y * head * 0.7 + sy * head * 0.8)
+    ctx.lineTo(ox - d.x * head * 0.7 - sx * head * 0.8, oy - d.y * head * 0.7 - sy * head * 0.8)
+    ctx.closePath()
+
+    const done = r.step < 0 || leg < r.step
+    ctx.strokeStyle = colors.halo
+    ctx.lineWidth = 3
+    ctx.stroke()
+    ctx.fillStyle = done ? colors.marker : upcomingArrow
+    ctx.fill()
+  }
+  ctx.restore()
+
+  // Every stop is marked and tappable, even if its name had no room.
+  const dot = 3.5
+  for (let n = 0; n < r.at.length; n++) {
+    const pt = r.points[r.at[n]]
+    const ox = toScreenX(c, width, pt.x)
+    const oy = toScreenY(c, height, pt.y)
+    ctx.beginPath()
+    ctx.arc(ox, oy, dot + 1.5, 0, Math.PI * 2)
+    ctx.fillStyle = colors.halo
+    ctx.fill()
+
+    ctx.beginPath()
+    ctx.arc(ox, oy, dot, 0, Math.PI * 2)
+    ctx.fillStyle = colors.marker
+    ctx.fill()
+
+    drawn.push({
+      place: r.journey.named[n].place,
+      rect: { left: ox - 10, top: oy - 10, right: ox + 10, bottom: oy + 10 },
+    })
+  }
+}
+
+type StyleKey = 'town' | 'major' | 'region' | 'sea' | 'number'
+
+function applyTextStyle(ctx: CanvasRenderingContext2D, key: StyleKey, colors: MapColors): { h: number; halo: boolean; color: string } {
+  const supportsSpacing = 'letterSpacing' in ctx
+  const setSpacing = (val: string) => {
+    if (supportsSpacing) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = val
+  }
+  switch (key) {
+    case 'town':
+      ctx.font = `400 12px ${colors.uiFont}`
+      setSpacing('0px')
+      return { h: 15, halo: true, color: colors.label }
+    case 'major':
+      ctx.font = `600 14px ${colors.uiFont}`
+      setSpacing('0px')
+      return { h: 18, halo: true, color: colors.label }
+    case 'region':
+      ctx.font = `italic 400 13px ${colors.readingFont}`
+      setSpacing('1px')
+      return { h: 17, halo: true, color: colors.quiet }
+    case 'sea':
+      ctx.font = `italic 400 15px ${colors.readingFont}`
+      setSpacing('2px')
+      return { h: 19, halo: false, color: colors.river }
+    case 'number':
+      ctx.font = `500 11px ${colors.uiFont}`
+      setSpacing('0px')
+      return { h: 14, halo: false, color: colors.quiet }
+  }
+}
+
+function drawLabels(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  c: Camera,
+  geo: AtlasGeo,
+  places: readonly Place[],
+  projected: ReadonlyMap<string, Vec2>,
+  selected: Place | null,
+  eventPlaces: ReadonlySet<string>,
+  alternatives: boolean,
+  colors: MapColors,
+  measureCache: Map<string, { w: number; h: number }>,
+  drawn: HitTarget[],
+  placesFirst: boolean,
+  focused: boolean,
+  topInset: number,
+) {
+  // The header and chips are translucent: a name drawn under them is hard to read, so that band counts as taken.
+  const taken: Rect[] = topInset > 0 ? [{ left: -1e5, top: -1e5, right: 1e5, bottom: topInset }] : []
+  /** Just the names drawn, without their marks, so a neighbour's mark may touch a mark but never cover a name. */
+  const names: Rect[] = []
+  const dot = 3.5
+  const gap = 5
+
+  const fits = (r: Rect) => !taken.some((t) => rectsOverlap(t, r))
+  const onScreen = (x: number, y: number) => x >= -40 && x <= width + 40 && y >= -40 && y <= height + 40
+
+  const measure = (text: string, key: StyleKey) => {
+    const cacheKey = `${key}\0${text}`
+    let m = measureCache.get(cacheKey)
+    if (!m) {
+      const info = applyTextStyle(ctx, key, colors)
+      m = { w: ctx.measureText(text).width, h: info.h }
+      measureCache.set(cacheKey, m)
+    }
+    return m
+  }
+
+  const drawText = (text: string, key: StyleKey, x: number, yCenter: number) => {
+    const info = applyTextStyle(ctx, key, colors)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    if (info.halo) {
+      ctx.strokeStyle = colors.halo
+      ctx.lineWidth = 3
+      ctx.lineJoin = 'round'
+      ctx.strokeText(text, x, yCenter)
+    }
+    ctx.fillStyle = info.color
+    ctx.fillText(text, x, yCenter)
+  }
+
+  type Placed = { rect: Rect; x: number; y: number; name?: Rect }
+  const union = (a: Rect, b: Rect): Rect => ({
+    left: Math.min(a.left, b.left),
+    top: Math.min(a.top, b.top),
+    right: Math.max(a.right, b.right),
+    bottom: Math.max(a.bottom, b.bottom),
+  })
+
+  // A town's name goes right of its mark, else left, above or below, whichever is free first. Only the right-hand
+  // spot needs the mark itself clear too, so two places a few miles apart can both be named, one on each side.
+  const placePoint = (ox: number, oy: number, m: { w: number; h: number }): Placed | null => {
+    const mark: Rect = { left: ox - dot, top: oy - dot, right: ox + dot, bottom: oy + dot }
+    const right: Rect = { left: ox - dot, top: oy - m.h / 2, right: ox + dot + gap + m.w, bottom: oy + m.h / 2 }
+    if (fits(right)) return { rect: right, x: ox + dot + gap, y: oy, name: { ...right, left: ox + dot + gap } }
+    const lift = dot + 1 + m.h / 2
+    const others: { text: Rect; x: number; y: number }[] = [
+      { text: { left: ox - dot - gap - m.w, top: oy - m.h / 2, right: ox - dot - 1, bottom: oy + m.h / 2 }, x: ox - dot - gap - m.w, y: oy },
+      { text: { left: ox - m.w / 2, top: oy - lift - m.h / 2, right: ox + m.w / 2, bottom: oy - dot - 1 }, x: ox - m.w / 2, y: oy - lift },
+      { text: { left: ox - m.w / 2, top: oy + dot + 1, right: ox + m.w / 2, bottom: oy + lift + m.h / 2 }, x: ox - m.w / 2, y: oy + lift },
+    ]
+    const clearOfNames = !names.some((t) => rectsOverlap(t, mark))
+    const o = clearOfNames ? others.find((o) => fits(o.text)) : undefined
+    return o ? { rect: union(mark, o.text), x: o.x, y: o.y, name: o.text } : null
+  }
+
+  // A region's name is centred on it, else just above or below.
+  const placeArea = (ox: number, oy: number, m: { w: number; h: number }): Placed | null => {
+    for (const dy of [0, -m.h, m.h]) {
+      const rect: Rect = { left: ox - m.w / 2, top: oy + dy - m.h / 2, right: ox + m.w / 2, bottom: oy + dy + m.h / 2 }
+      if (fits(rect)) return { rect, x: rect.left, y: oy + dy }
+    }
+    return null
+  }
+
+  ctx.save()
+
+  if (selected && selected.located) {
+    const ox = toScreenX(c, width, u(selected.lon!))
+    const oy = toScreenY(c, height, v(selected.lat!))
+    const m = measure(selected.name, 'major')
+    taken.push({
+      left: ox - 16,
+      top: oy - m.h / 2,
+      right: ox + dot * 1.6 + gap + m.w,
+      bottom: oy + m.h / 2,
+    })
+  }
+
+  // Other proposed sites (numbered rings).
+  const ring = 9
+  if (selected && alternatives) {
+    selected.alternatives.forEach((a, i) => {
+      const ax = toScreenX(c, width, u(a.lon))
+      const ay = toScreenY(c, height, v(a.lat))
+      const nm = measure(a.name, 'town')
+      const full: Rect = { left: ax - ring, top: ay - ring, right: ax + ring + gap + nm.w, bottom: ay + ring }
+      const named = fits(full)
+
+      ctx.beginPath()
+      ctx.arc(ax, ay, ring, 0, Math.PI * 2)
+      ctx.fillStyle = colors.halo
+      ctx.fill()
+      ctx.strokeStyle = colors.quiet
+      ctx.lineWidth = 1.5
+      ctx.stroke()
+
+      const numStr = `${i + 1}`
+      const numM = measure(numStr, 'number')
+      drawText(numStr, 'number', ax - numM.w / 2, ay + 0.5)
+      if (named) drawText(a.name, 'town', ax + ring + gap, ay)
+
+      const r: Rect = named ? full : { left: ax - ring, top: ay - ring, right: ax + ring, bottom: ay + ring }
+      taken.push(r)
+      names.push(r)
+      drawn.push({ place: selected, rect: r })
+    })
+  }
+
+  const drawAreas = () => {
+    for (const l of geo.labels) {
+      const ox = toScreenX(c, width, u(l.lon))
+      const oy = toScreenY(c, height, v(l.lat))
+      if (!onScreen(ox, oy)) continue
+      const key: StyleKey = l.kind === 'sea' ? 'sea' : 'region'
+      const m = measure(l.name, key)
+      const r: Rect = { left: ox - m.w / 2, top: oy - m.h / 2, right: ox + m.w / 2, bottom: oy + m.h / 2 }
+      if (!fits(r)) continue
+      taken.push(r)
+      names.push(r)
+      drawText(l.name, key, r.left, oy)
+    }
+  }
+
+  if (!placesFirst) drawAreas()
+
+  for (const p of places) {
+    if (p === selected) continue
+    const pt = projected.get(p.id)
+    if (!pt) continue
+    const ox = toScreenX(c, width, pt.x)
+    const oy = toScreenY(c, height, pt.y)
+    if (!onScreen(ox, oy)) continue
+    const area = p.kind === 'region' || p.kind === 'water'
+    const key: StyleKey = area ? 'region' : p.rank >= 70 ? 'major' : 'town'
+    const m = measure(p.name, key)
+    const r = area ? placeArea(ox, oy, m) : placePoint(ox, oy, m)
+    if (!r) {
+      // A chapter's own place keeps its mark even when a neighbour took the room for its name.
+      if (focused && !area && oy > topInset) {
+        const mark: Rect = { left: ox - dot - 2, top: oy - dot - 2, right: ox + dot + 2, bottom: oy + dot + 2 }
+        taken.push(mark)
+        drawMarker(ctx, p, ox, oy, eventPlaces.has(p.id) ? dot * 1.3 : dot, colors)
+        drawn.push({ place: p, rect: { left: ox - 10, top: oy - 10, right: ox + 10, bottom: oy + 10 } })
+      }
+      continue
+    }
+    taken.push(r.rect)
+    names.push(r.name ?? r.rect)
+    if (!area) drawMarker(ctx, p, ox, oy, eventPlaces.has(p.id) ? dot * 1.3 : dot, colors)
+    drawText(p.name, key, r.x, r.y)
+    drawn.push({ place: p, rect: r.rect })
+  }
+
+  if (placesFirst) drawAreas()
+
+  if (selected && selected.located) {
+    const ox = toScreenX(c, width, u(selected.lon!))
+    const oy = toScreenY(c, height, v(selected.lat!))
+    ctx.beginPath()
+    ctx.arc(ox, oy, 16, 0, Math.PI * 2)
+    ctx.fillStyle = withAlpha(colors.marker, 0.18)
+    ctx.fill()
+
+    drawMarker(ctx, selected, ox, oy, dot * 1.6, colors)
+    const m = measure(selected.name, 'major')
+    drawText(selected.name, 'major', ox + dot * 1.6 + gap, oy)
+    drawn.push({
+      place: selected,
+      rect: { left: ox - 16, top: oy - m.h / 2, right: ox + dot * 1.6 + gap + m.w, bottom: oy + m.h / 2 },
+    })
+  }
+
+  ctx.restore()
+}
+
+function drawMarker(ctx: CanvasRenderingContext2D, p: Place, ox: number, oy: number, r: number, colors: MapColors) {
+  if (p.kind === 'mountain') {
+    ctx.beginPath()
+    ctx.moveTo(ox, oy - r * 1.4)
+    ctx.lineTo(ox + r * 1.3, oy + r)
+    ctx.lineTo(ox - r * 1.3, oy + r)
+    ctx.closePath()
+    ctx.fillStyle = colors.marker
+    ctx.fill()
+  } else if (p.uncertain) {
+    ctx.beginPath()
+    ctx.arc(ox, oy, r, 0, Math.PI * 2)
+    ctx.fillStyle = colors.halo
+    ctx.fill()
+    ctx.strokeStyle = colors.marker
+    ctx.lineWidth = 1.5
+    ctx.stroke()
+  } else {
+    ctx.beginPath()
+    ctx.arc(ox, oy, r + 1.5, 0, Math.PI * 2)
+    ctx.fillStyle = colors.halo
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(ox, oy, r, 0, Math.PI * 2)
+    ctx.fillStyle = colors.marker
+    ctx.fill()
+  }
+}

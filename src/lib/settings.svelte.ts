@@ -52,6 +52,8 @@ export interface Settings {
   headings: boolean
   // Things that take space on the page, each of which some readers won't want.
   footnoteMarkers: boolean
+  /** Place names in the text are underlined and open the atlas. */
+  placeLinks: boolean
   marginNotes: boolean
   noteLinks: boolean
   introLink: boolean
@@ -74,6 +76,7 @@ const DEFAULTS: Settings = {
   verseNumbers: true,
   headings: true,
   footnoteMarkers: true,
+  placeLinks: true,
   marginNotes: true,
   noteLinks: true,
   introLink: true,

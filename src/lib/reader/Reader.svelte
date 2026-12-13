@@ -3,9 +3,8 @@
   // The reading screen: a translucent bar (Romans 8 ⌄ · NIV ⌄ · search · notes · more), chapters that swipe
   // sideways like pages, and a floating capsule at the bottom that becomes the selection toolbar while verses are
   // selected. Everything else opens as a sheet or a pushed screen.
-  import { ChevronDown, ChevronLeft, ChevronRight, Search, NotebookPen, Ellipsis, Map, FileText, BookOpen, Type, EyeOff, Eye, Settings2, X, Highlighter, BookOpenText, ArrowLeftRight, Copy, Share, PencilLine, Eraser } from '@lucide/svelte'
+  import { ChevronDown, ChevronLeft, ChevronRight, Search, NotebookPen, Ellipsis, Map, FileText, Type, Settings2, X, Highlighter, BookOpenText, ArrowLeftRight, Copy, Share, PencilLine, Eraser, Languages, TextSearch } from '@lucide/svelte'
   import { reader } from '../reader.svelte'
-  import { getBook } from '../data/books'
   import { nav } from '../nav.svelte'
   import { settings, HIGHLIGHTS } from '../settings.svelte'
   import { db } from '../db/client.svelte'
@@ -14,6 +13,8 @@
   import { primeKeyboard } from '../keyboard'
   import ChapterView from './ChapterView.svelte'
   import type { ChapterRef } from '../types'
+  import { within, type WordSpan } from '../original/match'
+  import { reference } from '../labels'
 
   let { reveal = null, draft = $bindable(null), selection = $bindable(new Set<number>()) }: {
     reveal?: { book: number; chapter: number; verse: number } | null
@@ -126,8 +127,93 @@
     nav.open(last)
   }
 
+  // --- words chosen by pressing and holding, on the chapter and translation they're in ---
+  let words = $state<{ translation: number; book: number; chapter: number; span: WordSpan } | null>(null)
+  $effect(() => {
+    // Turning the page, switching Bible or jumping elsewhere lets them go: their offsets are into that text.
+    const w = words
+    if (w && (w.book !== current.book || w.chapter !== current.chapter || w.translation !== t?.id)) words = null
+  })
+  $effect(() => {
+    // A jump within the same chapter (a verse picked from every use of a word) lets them go too.
+    if (reader.target) untrack(() => (words = null))
+  })
+  function chooseWords(span: WordSpan | null) {
+    words = span && t ? { translation: t.id, book: current.book, chapter: current.chapter, span } : null
+    if (span) {
+      selection = new Set()
+      palette = false
+      // The finger that chose them is still down: it mustn't go on to turn the page.
+      tracking = null
+      if (dx !== 0) turn(0)
+    }
+  }
+  // The chosen words' text, read ahead so Share and Search run in the tap itself, as iOS needs.
+  let quote = $state<{ text: string; ref: string } | null>(null)
+  $effect(() => {
+    const w = words
+    quote = null
+    if (w) quoted().then((q) => { if (words === w) quote = q })
+  })
+
   // Anything open on the page keeps the controls showing.
-  const tucked = $derived(reader.chromeHidden && selection.size === 0 && !draft && !nav.sheet)
+  const tucked = $derived(reader.chromeHidden && selection.size === 0 && !draft && !nav.sheet && !words)
+  /** The words as the translation has them, with their reference. */
+  async function quoted() {
+    const w = words
+    if (!w || !t) return { text: '', ref: '' }
+    const verses = await db.range(t.id, w.book, w.chapter, w.span.startVerse, w.span.endVerse)
+    const text = verses
+      .map((v) => {
+        const part = within(w.span, v.verse, v.text.length)
+        return part ? v.text.slice(part[0], part[1]) : null
+      })
+      .filter((x) => x != null)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return { text, ref: reference(w.book, w.chapter, w.span.startVerse, w.span.endVerse) }
+  }
+  async function copyWords() {
+    const q = (quote ? Promise.resolve(quote) : quoted()).then(({ text, ref }) => `“${text}” (${ref} ${t?.abbreviation ?? ''})`)
+    try {
+      if (typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': q.then((x) => new Blob([x], { type: 'text/plain' })) })])
+      } else await navigator.clipboard.writeText(await q)
+      words = null
+      nav.say('Copied')
+    } catch {
+      nav.say('Couldn’t copy')
+    }
+  }
+  async function searchWords() {
+    primeKeyboard()
+    const { text } = quote ?? (await quoted())
+    words = null
+    nav.push({ kind: 'search', query: text })
+  }
+  async function shareWords() {
+    const { text, ref } = quote ?? (await quoted())
+    try {
+      await navigator.share({ text: `“${text}” (${ref} ${t?.abbreviation ?? ''})` })
+      words = null
+    } catch {
+      // Cancelled, or no share sheet.
+    }
+  }
+  function originalOfWords() {
+    const w = words
+    if (!w) return
+    nav.open({ kind: 'original', book: w.book, chapter: w.chapter, span: w.span })
+  }
+  /** A place name tapped: the map, unless something is chosen, when it acts like any other tap on its verse. */
+  function placeTapped(v: number, id: string) {
+    if (words) return void (words = null)
+    if (selection.size) return tap(v)
+    nav.push({ kind: 'atlas', place: id })
+  }
+  // Narrow phones lose Copy from the verse toolbar when everything else is there; the share sheet still copies.
+  let screenWidth = $state(window.innerWidth)
 
   // --- selection ---
   const start = $derived(selection.size ? Math.min(...selection) : 0)
@@ -141,6 +227,8 @@
   let palette = $state(false)
 
   function tap(v: number) {
+    // With words chosen, a tap anywhere lets them go.
+    if (words) return void (words = null)
     // With the study sheet open on this chapter, a tap moves the notes to that verse instead.
     const open = nav.sheet
     if (open?.kind === 'study' && open.ref?.book === current.book && open.ref.chapter === current.chapter) {
@@ -154,10 +242,6 @@
     selection = next
     palette = false
   }
-  function longPress(v: number) {
-    selection = selection.size === 0 ? new Set([v]) : new Set(range(Math.min(start, v), Math.max(end, v)))
-  }
-  const range = (a: number, b: number) => chapterVerses.filter((v) => v >= a && v <= b)
 
   async function highlight(color: number | null) {
     palette = false
@@ -200,19 +284,12 @@
     selection = new Set()
   }
 
+  // Kept short: the atlas (opening on the chapter's places when it has any), the study Bible's articles, reading
+  // options and settings. Showing your notes and the introduction link are in Reading.
   const moreItems = $derived([
-    ...(reader.hasMaps ? [{ label: 'Maps', icon: Map, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: 'maps' } }) }] : []),
+    { label: 'Maps', icon: Map, run: () => nav.push({ kind: 'atlas', book: current.book, chapter: current.chapter }) },
     ...(reader.hasArticles ? [{ label: 'Articles', icon: FileText, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: '@articles' } }) }] : []),
-    // Chapter 1 has the Introduction link; later chapters, or every chapter with the link switched off, reach it here.
-    ...(reader.introBooks.has(current.book) && (current.chapter > 1 || !settings.value.introLink)
-      ? [{ label: `Introduction to ${getBook(current.book).name}`, icon: BookOpen, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: `bk${String(current.book).padStart(2, '0')}` } }) }]
-      : []),
     { label: 'Reading', icon: Type, run: () => nav.open({ kind: 'reading' }) },
-    {
-      label: settings.value.marginNotes ? 'Hide Notes and Topics' : 'Show Notes and Topics',
-      icon: settings.value.marginNotes ? EyeOff : Eye,
-      run: () => settings.update({ marginNotes: !settings.value.marginNotes }),
-    },
     { label: 'Settings', icon: Settings2, run: () => nav.push({ kind: 'settings' }) },
   ])
 
@@ -221,7 +298,7 @@
   )
 </script>
 
-<svelte:window onpointermove={move} onpointerup={up} onpointercancel={() => { if (tracking?.horizontal) turn(0); tracking = null }} />
+<svelte:window onresize={() => (screenWidth = window.innerWidth)} onpointermove={move} onpointerup={up} onpointercancel={() => { if (tracking?.horizontal) turn(0); tracking = null }} />
 
 <!-- With the study sheet open on verses, the last ones can still scroll up above it. -->
 <div class="reader" bind:clientWidth={width} style:--study-pad={nav.sheet?.kind === 'study' && nav.sheet.ref && !nav.sheet.place?.article ? '64vh' : '0px'}>
@@ -238,8 +315,11 @@
             selection={p.o === 0 ? selection : new Set()}
             reveal={p.o === 0 && reveal && reveal.book === p.ref!.book && reveal.chapter === p.ref!.chapter ? reveal.verse : null}
             draft={p.o === 0 ? draft : null}
+            words={p.o === 0 && words && words.book === p.ref!.book && words.chapter === p.ref!.chapter ? words.span : null}
             ontap={tap}
-            onlongpress={longPress}
+            onwords={chooseWords}
+            onplace={placeTapped}
+            onblank={() => (words = null)}
             ondraftdone={() => (draft = null)}
             ontopicsfor={(s, e, passageId) => nav.open({ kind: 'annotate', book: current.book, chapter: current.chapter, start: s, end: e, passageId })}
           />
@@ -271,7 +351,15 @@
   {/if}
 
   <div class="dock">
-    {#if selection.size === 0}
+    {#if words}
+      <div class="capsule tools">
+        <button class="pressable" aria-label="Let go of the words" onclick={() => (words = null)}><X size={21} strokeWidth={2.2} /></button>
+        <button class="pressable" aria-label="Copy" onclick={copyWords}><Copy size={20} strokeWidth={2} /></button>
+        <button class="pressable" aria-label="Search for these words" onclick={searchWords}><TextSearch size={21} strokeWidth={2} /></button>
+        <button class="pressable" aria-label="Share" onclick={shareWords}><Share size={20} strokeWidth={2} /></button>
+      </div>
+      <button class="fab pressable" aria-label="Original words" onclick={originalOfWords}><Languages size={22} strokeWidth={2.2} /></button>
+    {:else if selection.size === 0}
       <div class="capsule chapter" class:compact={tucked}>
         <button class="pressable" aria-label="Previous chapter" disabled={index === 0} onclick={() => turn(-1)}><ChevronLeft size={22} strokeWidth={2.2} /></button>
         <button class="label pressable" onclick={() => nav.open({ kind: 'navigator' })}>{shortLabel(current.book, current.chapter)}</button>
@@ -293,7 +381,10 @@
           <button class="pressable" aria-label="Study notes" onclick={() => nav.open({ kind: 'study', ref: current, start, end })}><BookOpenText size={21} strokeWidth={2} /></button>
         {/if}
         <button class="pressable" aria-label="Compare translations" disabled={!contiguous} onclick={() => nav.open({ kind: 'compare', ...current, start, end })}><ArrowLeftRight size={21} strokeWidth={2} /></button>
-        <button class="pressable" aria-label="Copy" onclick={copy}><Copy size={20} strokeWidth={2} /></button>
+        <button class="pressable" aria-label="Original text" disabled={!contiguous} onclick={() => { nav.open({ kind: 'original', book: current.book, chapter: current.chapter, span: { startVerse: start, start: 0, endVerse: end, end: Number.MAX_SAFE_INTEGER } }); selection = new Set() }}><Languages size={21} strokeWidth={2} /></button>
+        {#if !(reader.hasStudy && settings.value.studyButton) || screenWidth >= 400}
+          <button class="pressable" aria-label="Copy" onclick={copy}><Copy size={20} strokeWidth={2} /></button>
+        {/if}
         <button class="pressable" aria-label="Share" onclick={share}><Share size={20} strokeWidth={2} /></button>
       </div>
       <button class="fab pressable" class:off={!contiguous} aria-disabled={!contiguous} aria-label="Write a note" onclick={annotate}><PencilLine size={22} strokeWidth={2.2} /></button>

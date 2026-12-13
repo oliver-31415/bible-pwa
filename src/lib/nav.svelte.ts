@@ -10,6 +10,7 @@ export type Screen =
   | { kind: 'topic'; tagId: number }
   | { kind: 'search'; query?: string }
   | { kind: 'settings' }
+  | { kind: 'atlas'; book?: number; chapter?: number; place?: string }
 
 export type SheetRequest =
   | { kind: 'navigator' }
@@ -20,6 +21,7 @@ export type SheetRequest =
   | { kind: 'import'; file: File }
   | { kind: 'addVerse'; tagId: number }
   | { kind: 'topicEdit'; tagId?: number }
+  | { kind: 'original'; book: number; chapter: number; span: import('./original/match').WordSpan }
 
 /** Where someone was in the study sheet when they followed a link out of it, so swiping back returns there. */
 export interface StudyPlace {

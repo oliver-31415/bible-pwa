@@ -12,9 +12,14 @@ const app = mount(App, {
 
 export default app
 
-// Test hook for the WebKit test driver: open the import sheet for a file without going through Settings.
+// Test hooks for the WebKit test driver.
 if (import.meta.env.DEV) {
   import('./lib/nav.svelte').then(({ nav }) => {
-    ;(window as unknown as { __import: (f: File) => void }).__import = (file) => nav.open({ kind: 'import', file })
+    const w = window as unknown as {
+      __import: (f: File) => void
+      __atlas: (opts?: { book?: number; chapter?: number; place?: string }) => void
+    }
+    w.__import = (file) => nav.open({ kind: 'import', file })
+    w.__atlas = (opts = {}) => nav.push({ kind: 'atlas', ...opts })
   })
 }

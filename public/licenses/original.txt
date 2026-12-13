@@ -1,0 +1,113 @@
+Original-Language Bible Study Assets — Third-Party Licenses and Attributions
+
+The bundled original-language assets under assets/original/ (original.db) and
+res/font/ (ezra_sil.ttf, gentium_plus.ttf) are derived from the open datasets
+and fonts listed below. No copyrighted scripture text is included in any asset.
+
+
+-----------------------------------------------------------
+1. STEPBible Data (TAHOT, TAGNT, TBESH, TBESG, TEHMC, TEGMC)
+-----------------------------------------------------------
+Source:  https://www.STEPBible.org/
+Repo:    https://STEPBible.github.io/STEPBible-Data
+         https://github.com/STEPBible/STEPBible-Data
+Commit:  5de0a47f35f0fc13dfe1430d104e5db8a4285f9c
+Files:   - TAHOT (Translators Amalgamated Hebrew OT, Gen-Deu, Jos-Est, Job-Sng, Isa-Mal)
+         - TAGNT (Translators Amalgamated Greek NT, Mat-Jhn, Act-Rev)
+         - TBESH (Translators Brief lexicon of Extended Strongs for Hebrew)
+         - TBESG (Translators Brief lexicon of Extended Strongs for Greek)
+         - TEHMC (Translators Expansion of Hebrew Morphology Codes)
+         - TEGMC (Translators Expansion of Greek Morphology Codes)
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Attribution:
+  Data created by www.STEPBible.org based on work at Tyndale House, Cambridge
+  (CC BY 4.0). Source: https://STEPBible.github.io/STEPBible-Data.
+
+OpenScriptures Hebrew Bible / WLC Note:
+  The Hebrew text and morphology in TAHOT and the Extended Strong's BDB
+  subdivisions in TBESH are derived from the Westminster Leningrad Codex
+  (WLC 4.20) and Hebrew morphology via the OpenScriptures Hebrew Bible
+  project (https://hb.openscriptures.org/, CC BY 4.0; WLC text Public Domain),
+  checked and enhanced by Tyndale House scholars.
+
+Summary of Changes Made to STEPBible Data (per CC BY 4.0):
+  1. Reformatted tab-separated STEP text files into an offline SQLite database
+     (original.db).
+  2. TAHOT: excluded 152 LXX-reconstructed Hebrew 'X' words and 14 empty
+     Ketiv-velo-Qere rows; retained Leningrad ('L', 'R', 'V') and Qere
+     ('Q(K)', 'Q(k)') readings with Ketiv noted in gloss; split 24 two-word
+     Qere rows ('//'); stripped cantillation marks (U+0591-05AF, U+05BD),
+     sof pasuq, paseq, parashah markers, and morpheme slashes while keeping
+     niqqud vowel pointing and maqaf (U+05BE) attached; lowercased Hebrew
+     transliterations and removed syllable dots; resolved 21 dStrong suffix
+     discrepancies against TBESH.
+  3. TAGNT: filtered to NA28/SBL words (dropping TR/Byz-only additions) and
+     substituted NA28/SBL readings from Meaning Variants where NA27 differed;
+     mapped Greek crasis words to their compound Strong's when available in
+     TBESG; stripped punctuation and editorial brackets; resolved 5 dStrong
+     suffix discrepancies against TBESG.
+  4. TBESH/TBESG: retained entries referenced by words, esv, or renderings;
+     trimmed definitions to concise plain HTML (<b>, <i>, <br> only, up to
+     500 characters), stripping STEP <ref>, <author>, <date>, (AS)/(ML), and
+     layout markers.
+  5. TEHMC/TEGMC: formatted into concise plain-English parsing descriptions
+     and expanded compound Hebrew slash-delimited and Greek crasis codes.
+
+
+-----------------------------------------------------------
+2. TTESV — Tyndale Translation Tags for ESV
+-----------------------------------------------------------
+Source:  https://www.STEPBible.org/
+Repo:    https://STEPBible.github.io/STEPBible-Data
+Commit:  5de0a47f35f0fc13dfe1430d104e5db8a4285f9c
+File:    TTESV - Tyndale Translation tags for ESV - TyndaleHouse.com STEPBible.org CC BY-NC.txt
+Use:     1-based ESV word-position to Strong's number mappings only (esv table).
+         No ESV scripture text is bundled.
+License: Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)
+         https://creativecommons.org/licenses/by-nc/4.0/
+
+Attribution:
+  TTESV data created for www.STEPBible.org by Tyndale House and STEPBible.org
+  (CC BY-NC 4.0). Source: https://STEPBible.github.io/STEPBible-Data.
+
+Summary of Changes Made to TTESV Data (per CC BY-NC 4.0):
+  - Reformatted into SQLite rows keyed by (book, chapter, verse, word).
+  - Filtered out literal Arabic-numeral LHS artifacts from the source export
+    (e.g. '130=', '46+00=', non-monotonic 2-digit numerals, and trailing
+    numeral glitches) that do not correspond to [A-Za-z]+ word indices.
+  - Split 22 compound/typo angle-bracket Strong's tags (e.g. '<3756+3361>')
+    and upgraded 4-digit Strong's tags to exact TBESH/TBESG dStrong keys using
+    each verse's words table.
+
+
+-----------------------------------------------------------
+3. Berean Standard Bible (BSB) Translation Tables
+-----------------------------------------------------------
+Source:  https://bereanbible.com/
+File:    https://bereanbible.com/bsb_tables.tsv
+Use:     Aggregated top-8 English rendering frequencies per Strong's number
+         in the renderings table ("how this word is translated"). No full
+         scripture text is bundled.
+License: Public Domain (CC0 1.0 Universal — Dedicated to the Public Domain)
+         https://berean.bible/licensing.htm
+
+Attribution:
+  The Berean Standard Bible translation tables are in the Public Domain
+  (bereanbible.com).
+
+
+-----------------------------------------------------------
+4. Fonts (SIL Open Font License 1.1)
+-----------------------------------------------------------
+- Ezra SIL Regular (ezra_sil.ttf, v2.51, SIL International):
+  Licensed under the SIL Open Font License 1.1 (with Hebrew layout intelligence
+  under MIT/X11). Full license text: assets/licenses/EzraSIL-OFL.txt
+  Source: https://software.sil.org/ezra/
+
+- Gentium Plus Regular (gentium_plus.ttf, v6.200, SIL International, subset to
+  Greek + Latin + transliteration diacritics):
+  Licensed under the SIL Open Font License 1.1.
+  Full license text: assets/licenses/GentiumPlus-OFL.txt
+  Source: https://software.sil.org/gentium/

@@ -7,3 +7,4 @@ dist-ssr
 .DS_Store
 *.epub
 review/shots-*/
+review/atlas-port/*.png

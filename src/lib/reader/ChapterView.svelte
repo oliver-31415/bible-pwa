@@ -62,25 +62,57 @@
   function splitVerse(verse: Verse, inner: Heading[], footnotes: VerseMark[]) {
     const cuts = inner.map((h) => Math.min(Math.max(h.offset, 0), verse.text.length)).sort((a, b) => a - b)
     const bounds = [0, ...cuts, verse.text.length]
-    const pieces: { text: string; mark?: VerseMark }[][] = []
+    const pieces: Bit[][] = []
     for (let i = 0; i < bounds.length - 1; i++) {
       const [a, b] = [bounds[i], Math.max(bounds[i + 1], bounds[i])]
       const raw = verse.text.slice(a, b)
       const lead = raw.length - raw.trimStart().length
       const part = raw.trim()
       const here = footnotes.filter((m) => (i === 0 ? m.offset <= b : m.offset > a && m.offset <= b)).sort((x, y) => x.offset - y.offset)
-      const out: { text: string; mark?: VerseMark }[] = []
+      const out: Bit[] = []
       let at = 0
+      // Where each run of text starts in the verse, for selecting words and finding place names.
+      const base = a + lead
       for (const m of here) {
         const cut = Math.min(Math.max(m.offset - a - lead, at), part.length)
-        out.push({ text: glueDashes(part.slice(at, cut)) })
-        out.push({ text: m.label || '*', mark: m })
+        out.push({ text: part.slice(at, cut), src: base + at })
+        out.push({ text: m.label || '*', src: -1, mark: m })
         at = cut
       }
-      out.push({ text: glueDashes(part.slice(at)) })
+      out.push({ text: part.slice(at), src: base + at })
       pieces.push(out)
     }
     return pieces
+  }
+
+  type Bit = { text: string; src: number; mark?: VerseMark }
+  type Mention = { start: number; end: number; place: { id: string; name: string } }
+  /** A run of a verse's text, from character `src`; `glue` keeps it on the line of the word before (an em dash). */
+  type Segment = { text: string; src: number; place?: Mention['place']; glue: boolean }
+
+  /**
+   * A run of text cut where place names start and end, so each can be a link, and before an em dash that follows a
+   * word, so the dash can be glued to it: left alone, a line can break before the dash and strand it.
+   */
+  function segments(text: string, src: number, mentions: Mention[]): Segment[] {
+    const cuts = new Set([0, text.length])
+    for (const m of mentions) {
+      const a = m.start - src
+      const b = m.end - src
+      if (b <= 0 || a >= text.length) continue
+      cuts.add(Math.max(a, 0))
+      cuts.add(Math.min(b, text.length))
+    }
+    for (let i = 1; i < text.length; i++) if (text[i] === '—' && /\S/.test(text[i - 1])) cuts.add(i)
+    const sorted = [...cuts].sort((x, y) => x - y)
+    const out: Segment[] = []
+    for (let k = 0; k < sorted.length - 1; k++) {
+      const [a, b] = [sorted[k], sorted[k + 1]]
+      if (a >= b) continue
+      const place = mentions.find((m) => m.start - src <= a && m.end - src >= b)?.place
+      out.push({ text: text.slice(a, b), src: src + a, place, glue: a > 0 && text[a] === '—' && /\S/.test(text[a - 1]) })
+    }
+    return out
   }
 
   /** Keeps an em dash on the line of the word before it; left alone, a line can break before it and strand it. */
@@ -90,7 +122,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { db, onChange } from '../db/client.svelte'
   import { settings, highlightFill, tagColor, SPACING, MARGINS } from '../settings.svelte'
   import { reader } from '../reader.svelte'
@@ -100,6 +132,8 @@
   import NoteEditor from '../ui/NoteEditor.svelte'
   import LinkedNote from '../ui/LinkedNote.svelte'
   import type { FoundReference } from '../types'
+  import { loadAtlas } from '../atlas/atlas'
+  import { spanBetween, within, wordAround, type WordSpan } from '../original/match'
 
   let {
     translationId,
@@ -109,8 +143,11 @@
     selection,
     reveal = null,
     draft = null,
+    words = null,
     ontap,
-    onlongpress,
+    onwords,
+    onplace,
+    onblank,
     ondraftdone,
     ontopicsfor,
   }: {
@@ -123,8 +160,15 @@
     reveal?: number | null
     /** Verses a new note is being written on, in place. */
     draft?: [number, number] | null
+    /** Words chosen by pressing and holding, on this chapter. */
+    words?: WordSpan | null
     ontap: (v: number) => void
-    onlongpress: (v: number) => void
+    /** Words chosen, changed with the handles, or let go (null). */
+    onwords: (span: WordSpan | null) => void
+    /** A place name in the text tapped. */
+    onplace: (verse: number, placeId: string) => void
+    /** A tap on the page off the verses (a heading, the margin). */
+    onblank?: () => void
     ondraftdone: () => void
     ontopicsfor: (start: number, end: number, passageId?: number) => void
   } = $props()
@@ -222,27 +266,299 @@
     return null
   }
 
-  // Long press: selects a range without the context menu iOS would show.
+  // Place names the atlas knows, underlined and opening it; worked out per chapter, once the atlas has loaded.
+  let atlas = $state<Awaited<ReturnType<typeof loadAtlas>> | null>(null)
+  $effect(() => {
+    if (s.placeLinks && !atlas) loadAtlas().then((a) => (atlas = a)).catch(() => {})
+  })
+  const mentions = $derived.by(() => {
+    const m = new Map<number, Mention[]>()
+    if (!atlas || !s.placeLinks) return m
+    for (const v of verses) {
+      const found = atlas.mentions(book, chapter, v.verse, v.text)
+      if (found.length) m.set(v.verse, found)
+    }
+    return m
+  })
+  function placeClick(e: MouseEvent, v: number, id: string) {
+    clearTimeout(pressTimer)
+    e.stopPropagation()
+    if (pressed && performance.now() - releasedAt < 700) {
+      pressed = false
+      return
+    }
+    pressed = false
+    onplace(v, id)
+  }
+
+  // Long press: chooses the word under the finger, without the context menu iOS would show.
   let pressTimer: ReturnType<typeof setTimeout> | undefined
   let pressed = false
   let pressX = 0
   let pressY = 0
+  let releasedAt = 0
+  let fingerX = 0
+  let fingerY = 0
   function pointerDown(e: PointerEvent, v: number) {
+    // One finger, or the main mouse button: a second finger or a right click doesn't start a press.
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return
+    // With notes open over the page, verses are for moving the notes, not choosing words behind them.
+    if (nav.sheet) return
     pressed = false
-    pressX = e.clientX
-    pressY = e.clientY
+    pressX = fingerX = e.clientX
+    pressY = fingerY = e.clientY
     clearTimeout(pressTimer)
     pressTimer = setTimeout(() => {
       pressed = true
-      onlongpress(v)
+      const at = hit(pressX, pressY)
+      if (!at) return
+      const text = textOf(at[0])
+      const word: [number, [number, number]] = [at[0], wordAround(text, at[1])]
+      onwords(spanBetween(word, word))
+      // Still holding, the finger can slide on to take in more words, as on Android.
+      follow(word, 0, null, fingerX, fingerY)
     }, 480)
   }
+  function pointerUp() {
+    clearTimeout(pressTimer)
+    releasedAt = performance.now()
+  }
+
+  // --- words: where a finger is in the text, the selection drawn over it, and its handles ---
+
+  const textOf = (v: number) => verses.find((x) => x.verse === v)?.text ?? ''
+
+  /** How far a point is from a box, counting distance up or down four times as much as across. */
+  function distance(r: DOMRect, x: number, y: number) {
+    const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0
+    const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0
+    return dy * 4 + dx
+  }
+
+  /** The verse and character under a point, or the nearest one when it's between lines or verses. */
+  function hit(x: number, y: number): [number, number] | null {
+    if (!scroller) return null
+    // The verse at that height, or the nearest.
+    let row: HTMLElement | null = null
+    let rowBest = Infinity
+    for (const el of scroller.querySelectorAll<HTMLElement>('.verse-row[data-verse]')) {
+      const d = distance(el.getBoundingClientRect(), x, y)
+      if (d < rowBest) [row, rowBest] = [el, d]
+      if (d === 0) break
+    }
+    if (!row) return null
+    let span: HTMLElement | null = null
+    let spanBest = Infinity
+    for (const el of row.querySelectorAll<HTMLElement>('[data-o]')) {
+      for (const r of el.getClientRects()) {
+        const d = distance(r, x, y)
+        if (d < spanBest) [span, spanBest] = [el, d]
+      }
+    }
+    const node = span?.firstChild
+    if (!span || !node || node.nodeType !== Node.TEXT_NODE) return null
+    const range = document.createRange()
+    const length = node.textContent?.length ?? 0
+    let at = 0
+    let best = Infinity
+    for (let i = 0; i < length; i++) {
+      range.setStart(node, i)
+      range.setEnd(node, i + 1)
+      for (const r of range.getClientRects()) {
+        const d = distance(r, x, y)
+        if (d < best) [at, best] = [i, d]
+      }
+      if (best === 0) break
+    }
+    return [Number(row.dataset.verse), Number(span.dataset.o) + at]
+  }
+
+  /** The selected words as ranges of the page's text, one per run, so verse numbers and footnote markers are left out. */
+  function wordRanges(span: WordSpan): Range[] {
+    const out: Range[] = []
+    for (const row of scroller.querySelectorAll<HTMLElement>('.verse-row[data-verse]')) {
+      const v = Number(row.dataset.verse)
+      const part = within(span, v, textOf(v).length)
+      if (!part) continue
+      for (const el of row.querySelectorAll<HTMLElement>('[data-o]')) {
+        const node = el.firstChild
+        if (!node || node.nodeType !== Node.TEXT_NODE) continue
+        const o = Number(el.dataset.o)
+        const len = node.textContent?.length ?? 0
+        const a = Math.max(part[0], o)
+        const b = Math.min(part[1], o + len)
+        if (b <= a) continue
+        const r = document.createRange()
+        r.setStart(node, a - o)
+        r.setEnd(node, b - o)
+        out.push(r)
+      }
+    }
+    return out
+  }
+
+  let handles = $state<{ start: { x: number; top: number; bottom: number }; end: { x: number; top: number; bottom: number } } | null>(null)
+  /** The selection's tint, a box per line of each run, drawn behind the text. */
+  let tints = $state<{ x: number; y: number; w: number; h: number }[]>([])
+
+  /** Draws the selection and places its handles, in the page's own coordinates so they scroll with it. */
+  function drawWords() {
+    const span = words
+    if (!span || !isCurrent || !scroller) {
+      handles = null
+      tints = []
+      return
+    }
+    // WebKit gives a line break an empty box at the end of the line before; it mustn't place a handle.
+    const rects = wordRanges(span).flatMap((r) => [...r.getClientRects()]).filter((r) => r.width > 0)
+    const first = rects[0]
+    const last = rects[rects.length - 1]
+    if (!first || !last) {
+      handles = null
+      tints = []
+      return
+    }
+    const box = scroller.getBoundingClientRect()
+    const toPage = (x: number, y: number) => [x - box.left + scroller.scrollLeft, y - box.top + scroller.scrollTop]
+    tints = rects.map((r) => {
+      const [x, y] = toPage(r.left, r.top)
+      return { x, y, w: r.width, h: r.height }
+    })
+    const [sx, st] = toPage(first.left, first.top)
+    const [, sb] = toPage(first.left, first.bottom)
+    const [ex, et] = toPage(last.right, last.top)
+    const [, eb] = toPage(last.right, last.bottom)
+    handles = { start: { x: sx, top: st, bottom: sb }, end: { x: ex, top: et, bottom: eb } }
+  }
+  $effect(() => {
+    void words
+    void verses
+    void s
+    void isCurrent
+    void mentions
+    tick().then(drawWords)
+  })
+  onMount(() => {
+    const ro = new ResizeObserver(() => drawWords())
+    ro.observe(scroller)
+    return () => ro.disconnect()
+  })
+
+  /** Dragging a handle moves that end of the selection, word by word; the other end stays, and they can't cross. */
+  function dragHandle(e: PointerEvent, which: 'start' | 'end') {
+    const span = words
+    if (!span) return
+    e.stopPropagation()
+    e.preventDefault()
+    try {
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    } catch {
+      // A pointer the browser no longer tracks: the window still hears it move.
+    }
+    const anchor: Word = which === 'start'
+      ? [span.endVerse, wordAround(textOf(span.endVerse), span.end - 1)]
+      : [span.startVerse, wordAround(textOf(span.startVerse), span.start)]
+    // The finger sits below the end handle's knob and above the start's; aim at the line they mark.
+    follow(anchor, which === 'end' ? -22 : 22, which, e.clientX, e.clientY)
+  }
+
+  type Word = [number, [number, number]]
+  let following = false
+  let stopFollowing: (() => void) | null = null
+  onDestroy(() => stopFollowing?.())
+  /**
+   * Follows a finger from `anchor` until it lifts, putting the selection's other end at the word under it, once a
+   * frame. Near the top or bottom the chapter scrolls, so a selection can run on past the screen. A handle (`which`)
+   * stops at the anchor rather than crossing it.
+   */
+  function follow(anchor: Word, lift: number, which: 'start' | 'end' | null, x: number, y: number) {
+    stopFollowing?.()
+    following = true
+    let frame = 0
+    let edge = 0
+    // The page scrolls at the edges only once the finger has moved: a word held still near the bottom stays put.
+    const fromX = x
+    const fromY = y
+    let moved = false
+    const before = (a: Word, b: Word) => a[0] < b[0] || (a[0] === b[0] && a[1][0] < b[1][0])
+    const apply = () => {
+      frame = 0
+      const at = hit(x, y + lift)
+      if (!at) return
+      let word: Word = [at[0], wordAround(textOf(at[0]), at[1])]
+      if ((which === 'end' && before(word, anchor)) || (which === 'start' && before(anchor, word))) word = anchor
+      const next = spanBetween(anchor, word)
+      const cur = words
+      if (!cur || cur.startVerse !== next.startVerse || cur.start !== next.start || cur.endVerse !== next.endVerse || cur.end !== next.end) onwords(next)
+    }
+    const scrollAtEdges = () => {
+      const box = scroller.getBoundingClientRect()
+      const top = box.top + topInset() + 24
+      const bottom = box.bottom - 120
+      const by = !moved ? 0 : y < top ? -(top - y) : y > bottom ? y - bottom : 0
+      if (by) {
+        scroller.scrollTop += Math.max(-16, Math.min(16, by / 3))
+        apply()
+      }
+      edge = requestAnimationFrame(scrollAtEdges)
+    }
+    const move = (m: PointerEvent) => {
+      if (!m.isPrimary) return
+      x = m.clientX
+      y = m.clientY
+      moved ||= Math.abs(x - fromX) > 8 || Math.abs(y - fromY) > 8
+      if (!frame) frame = requestAnimationFrame(apply)
+    }
+    const stop = () => {
+      following = false
+      stopFollowing = null
+      releasedAt = performance.now()
+      cancelAnimationFrame(frame)
+      cancelAnimationFrame(edge)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+    const up = (e: PointerEvent) => {
+      if (e.isPrimary) stop()
+    }
+    stopFollowing = stop
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
+    edge = requestAnimationFrame(scrollAtEdges)
+  }
+  // While a finger is choosing words the page mustn't scroll under it; only a non-passive listener can stop iOS.
+  onMount(() => {
+    const block = (e: TouchEvent) => {
+      if (following && e.cancelable) e.preventDefault()
+    }
+    scroller.addEventListener('touchmove', block, { passive: false })
+    return () => scroller.removeEventListener('touchmove', block)
+  })
   function pointerMove(e: PointerEvent) {
+    if (!e.isPrimary) return
+    fingerX = e.clientX
+    fingerY = e.clientY
     if (Math.abs(e.clientX - pressX) > 8 || Math.abs(e.clientY - pressY) > 8) clearTimeout(pressTimer)
+  }
+  /** A tap on the page that isn't on a verse; the click a long press ends in can land here too, and is ignored. */
+  function blankClick(e: MouseEvent) {
+    if ((e.target as Element).closest('.verse, button, a, [role="button"], textarea, input')) return
+    if (pressed && performance.now() - releasedAt < 700) {
+      pressed = false
+      return
+    }
+    if (words) onblank?.()
   }
   function click(v: number) {
     clearTimeout(pressTimer)
-    if (pressed) return
+    // The click a long press ends in is ignored; a later one (where iOS dropped that click) isn't.
+    if (pressed && performance.now() - releasedAt < 700) {
+      pressed = false
+      return
+    }
+    pressed = false
     ontap(v)
   }
 
@@ -312,7 +628,7 @@
     const dy = top - lastTop
     lastTop = top
     // With notes, a draft or an editor open, the controls stay; scrolls then don't count towards hiding them later.
-    if (nav.sheet || draft || editingId != null) return void (travel = 0)
+    if (nav.sheet || draft || editingId != null || words) return void (travel = 0)
     // Travel builds in one direction and resets when it turns, so a wobble doesn't flicker the bar.
     travel = Math.sign(dy) === Math.sign(travel) ? travel + dy : dy
     const nearEnd = scroller.scrollHeight - scroller.clientHeight - top < 40
@@ -341,9 +657,12 @@
   const intro = $derived(chapter === 1 && s.introLink && reader.introBooks.has(book))
 </script>
 
+<!-- A tap on the page off the verses lets chosen words go; the toolbar's X does the same for keyboards. -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="chapter scroll"
   bind:this={scroller}
+  onclick={blankClick}
   onscroll={onScroll}
   ontouchstart={touched}
   ontouchmove={touched}
@@ -387,14 +706,14 @@
           aria-pressed={fill === 'select'}
           onpointerdown={(e) => pointerDown(e, v)}
           onpointermove={pointerMove}
-          onpointerup={() => clearTimeout(pressTimer)}
+          onpointerup={pointerUp}
           onpointercancel={() => clearTimeout(pressTimer)}
           onclick={() => click(v)}
           oncontextmenu={(e) => e.preventDefault()}
         >
           {#each splitVerse(row.verse, row.inner, s.footnoteMarkers ? footnotes.get(v) ?? [] : []) as piece, k}
             {#if k > 0}<h3 class="heading inner">{row.inner[k - 1].text}</h3>{/if}
-            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" aria-label="Footnote {bit.text}" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{bit.text}{/if}{/each}</p>
+            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" aria-label="Footnote {bit.text}" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{#each segments(bit.text, bit.src, mentions.get(v) ?? []) as g}{#if g.glue}{'\u2060'}{/if}{#if g.place}{@const id = g.place.id}<span class="place" role="link" tabindex="-1" data-o={g.src} onclick={(e) => placeClick(e, v, id)} onkeydown={() => {}}>{g.text}</span>{:else}<span data-o={g.src}>{g.text}</span>{/if}{/each}{/if}{/each}</p>
           {/each}
         </div>
       </div>
@@ -445,12 +764,20 @@
     {/if}
   {/each}
   <div class="end"></div>
+  {#each tints as r}<span class="tint" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.w}px" style:height="{r.h}px"></span>{/each}
+  {#if handles}
+    <!-- iOS's selection handles: a knob above the start, one below the end, each a large target to drag. -->
+    <div class="handle start" style:left="{handles.start.x}px" style:top="{handles.start.top}px" style:height="{handles.start.bottom - handles.start.top}px" onpointerdown={(e) => dragHandle(e, 'start')} aria-hidden="true"></div>
+    <div class="handle end" style:left="{handles.end.x}px" style:top="{handles.end.top}px" style:height="{handles.end.bottom - handles.end.top}px" onpointerdown={(e) => dragHandle(e, 'end')} aria-hidden="true"></div>
+  {/if}
 </div>
 
 <style>
   .chapter {
     position: absolute;
     inset: 0;
+    /* A handle's wide touch target near the right edge mustn't make the page scroll sideways. */
+    overflow-x: hidden;
     padding-top: calc(var(--safe-top) + 52px);
     /* Room above the keyboard too, so a note written in place can scroll clear of it. */
     padding-bottom: calc(var(--safe-bottom) + 120px + var(--kb, 0px) + var(--study-pad, 0px));
@@ -545,4 +872,42 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .note-text { font: var(--t-subhead); line-height: 21px; color: var(--label-2); min-height: 6px; }
   .end { height: 40px; }
+  /* Place names the atlas knows: a quiet dotted line, in the accent colour. */
+  .place {
+    text-decoration: underline dotted color-mix(in srgb, var(--tint) 75%, transparent);
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+  /* Laid over the words, as iOS's own selection is: faint enough that the text reads through it. */
+  .tint {
+    position: absolute;
+    z-index: 2;
+    pointer-events: none;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--tint) 24%, transparent);
+  }
+  .handle {
+    position: absolute;
+    width: 2px;
+    margin-left: -1px;
+    background: var(--tint);
+    z-index: 3;
+    touch-action: none;
+  }
+  .handle::before {
+    content: '';
+    position: absolute;
+    left: -5px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--tint);
+  }
+  .handle.start::before { top: -11px; }
+  .handle.end::before { bottom: -11px; }
+  /* A finger-sized target around the knob. */
+  .handle::after { content: ''; position: absolute; left: -21px; width: 44px; height: 44px; }
+  .handle.start::after { top: -30px; }
+  .handle.end::after { bottom: -30px; }
 </style>

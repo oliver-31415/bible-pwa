@@ -9,6 +9,9 @@
 @font-face { font-family: 'Literata'; src: url('./assets/fonts/literata_italic.ttf') format('truetype'); font-style: italic; font-weight: 200 900; font-display: swap; }
 @font-face { font-family: 'EB Garamond'; src: url('./assets/fonts/eb_garamond.ttf') format('truetype'); font-style: normal; font-weight: 400 800; font-display: swap; }
 @font-face { font-family: 'EB Garamond'; src: url('./assets/fonts/eb_garamond_italic.ttf') format('truetype'); font-style: italic; font-weight: 400 800; font-display: swap; }
+/* The original languages: Ezra SIL for Hebrew and Aramaic, Gentium Plus for Greek. */
+@font-face { font-family: 'Ezra SIL'; src: url('./assets/fonts/ezra_sil.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: 'Gentium Plus'; src: url('./assets/fonts/gentium_plus.ttf') format('truetype'); font-display: swap; }
 
 :root {
   --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Helvetica Neue', sans-serif;

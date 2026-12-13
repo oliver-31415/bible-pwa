@@ -30,7 +30,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,wasm,ttf,png,svg,txt}'],
+        globPatterns: ['**/*.{js,css,html,wasm,ttf,png,svg,txt,json,webp}'],
+        globIgnores: ['**/original/**'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
       },

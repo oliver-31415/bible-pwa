@@ -13,6 +13,7 @@
   import TopicScreen from './lib/screens/TopicScreen.svelte'
   import SearchScreen from './lib/screens/SearchScreen.svelte'
   import SettingsScreen from './lib/screens/SettingsScreen.svelte'
+  import AtlasScreen from './lib/screens/AtlasScreen.svelte'
   import Sheets from './lib/sheets/Sheets.svelte'
   import Overlays from './lib/ui/Overlays.svelte'
 
@@ -161,6 +162,7 @@
       {:else if screen.kind === 'topic'}<TopicScreen tagId={screen.tagId} />
       {:else if screen.kind === 'search'}<SearchScreen query={screen.query} />
       {:else if screen.kind === 'settings'}<SettingsScreen />
+      {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} />
       {/if}
     </div>
   {/each}
