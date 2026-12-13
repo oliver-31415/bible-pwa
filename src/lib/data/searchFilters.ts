@@ -1,4 +1,4 @@
-// Bible search's filters: which books, one translation or all, the order, and Exact. The same rules as Android's
+// Bible search's filters: which books, one translation or all, and the order. The same rules as Android's
 // SearchFilters.kt, so the two apps search alike.
 
 import { fold } from './vocabulary'
@@ -12,12 +12,10 @@ export interface SearchFilters {
   /** Only verses that match in this translation, shown in its wording; null for all. */
   only: number | null
   sort: SearchSort
-  /** The whole query as one phrase of whole words, without other spellings. */
-  exact: boolean
 }
 
 export const ALL_BOOKS = { from: 1, to: 999 }
-export const defaultFilters = (): SearchFilters => ({ ...ALL_BOOKS, only: null, sort: 'bible', exact: false })
+export const defaultFilters = (): SearchFilters => ({ ...ALL_BOOKS, only: null, sort: 'bible' })
 export const allBooks = (f: { from: number; to: number }) => f.from <= 1 && f.to >= 999
 
 /** A run of books with a name: a testament or a section of the book grid. */
@@ -43,11 +41,17 @@ export const SECTIONS: readonly BookSection[] = [
 const isApocrypha = (n: number) => n > 66
 
 /**
- * The books chosen after tapping `book` in the grid. With one book chosen and `pending` (waiting for the other end),
- * the tap makes a range from it to `book`; otherwise, or across the Apocrypha's edge, it starts again with just
- * `book`. Returns the range and whether it still waits for another end.
+ * The books chosen after tapping `book` in the grid. Tapping the one book chosen lets it go (nothing: all books).
+ * With one book chosen and `pending` (waiting for the other end), the tap makes a range from it to `book`;
+ * otherwise, or across the Apocrypha's edge, it starts again with just `book`. Returns the range (null for none)
+ * and whether it still waits for another end.
  */
-export function tapBook(chosen: { from: number; to: number } | null, pending: boolean, book: number) {
+export function tapBook(
+  chosen: { from: number; to: number } | null,
+  pending: boolean,
+  book: number,
+): { range: { from: number; to: number } | null; pending: boolean } {
+  if (chosen && chosen.from === book && chosen.to === book) return { range: null, pending: false }
   if (!chosen || !pending || chosen.from !== chosen.to || isApocrypha(chosen.from) !== isApocrypha(book)) {
     return { range: { from: book, to: book }, pending: true }
   }
@@ -68,7 +72,7 @@ export function booksLabel(from: number, to: number): string {
 
 /** The line under the Books sheet's title: "Genesis – Deuteronomy", "Romans", or how to choose. */
 export function describeBooks(chosen: { from: number; to: number } | null): string {
-  if (!chosen) return 'Tap a book, or two to search the books between'
+  if (!chosen) return 'All books · tap one, or two for those between'
   if (chosen.from === chosen.to) return getBook(chosen.from).name
   return `${getBook(chosen.from).name} – ${getBook(chosen.to).name}`
 }

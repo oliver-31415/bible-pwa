@@ -12,6 +12,11 @@ describe('book ranges', () => {
     expect(tapBook({ from: 1, to: 5 }, false, 2)).toEqual({ range: { from: 2, to: 2 }, pending: true })
   })
 
+  it('lets the one chosen book go when it is tapped again', () => {
+    expect(tapBook({ from: 45, to: 45 }, true, 45)).toEqual({ range: null, pending: false })
+    expect(tapBook({ from: 45, to: 45 }, false, 45)).toEqual({ range: null, pending: false })
+  })
+
   it('labels the chip and the sheet', () => {
     expect(booksLabel(1, 999)).toBe('Books')
     expect(booksLabel(1, 39)).toBe('Old Testament')
@@ -19,7 +24,7 @@ describe('book ranges', () => {
     expect(booksLabel(45, 45)).toBe('Romans')
     expect(booksLabel(52, 52)).toBe('1 Thess')
     expect(booksLabel(1, 2)).toBe('Gen–Exod')
-    expect(describeBooks(null)).toBe('Tap a book, or two to search the books between')
+    expect(describeBooks(null)).toBe('All books · tap one, or two for those between')
     expect(describeBooks({ from: 1, to: 5 })).toBe('Genesis – Deuteronomy')
   })
 
@@ -55,16 +60,8 @@ describe('best match', () => {
   })
 })
 
-describe('exact queries', () => {
-  it('make the whole input one phrase of whole words', () => {
-    const q = buildQuery('Love "one" another\'s', () => [{ match: 'x', shown: 'x' }], true)!
-    expect(q.match).toBe('"love one another"')
-    expect(q.highlight).toEqual(['love', 'one', 'another'])
-    expect(q.shown).toEqual([])
-    expect(buildQuery('  ', undefined, true)).toBeNull()
-  })
-
-  it('keep the typed words apart from other spellings', () => {
+describe('typed words', () => {
+  it('leave out other spellings', () => {
     const q = buildQuery('fiath hope', (w) => (w === 'fiath' ? [{ match: 'faith', shown: 'faith' }] : []))!
     expect(q.typed).toEqual(['fiath', 'hope'])
   })

@@ -102,3 +102,12 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
   screenshots into `review/round5-pwa/` (git-ignored PNGs): the chip row at default; each menu open; the Books sheet
   with a range chosen; results with a range, a translation, Best match and Exact on ("love" exact vs not); the row
   scrolled when all chips are set.
+
+## Revision after the owner's first look
+
+- **Exact is gone**, the pill and the feature.
+- **The pills fill the row**, each as wide as its label needs plus an even share of what's left.
+- **No dropdown menus:** tapping a pill shows its choices as a row of option pills just below, in place, with the
+  current one tinted. Choosing one applies it and closes the row; tapping the open pill closes it.
+- **Books sheet:** tapping the one chosen book again unselects it. Done with nothing chosen means all books, so Done
+  is always enabled.

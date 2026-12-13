@@ -1,6 +1,7 @@
 <script lang="ts">
   // "Books to search": the books in sections. Tap one book, or a second to take every book between; a section's
-  // name takes the whole section. Done hands the choice back to Search; dismissing keeps what was there.
+  // name takes the whole section; tapping the one chosen book again lets it go. Done hands the choice back to Search
+  // (nothing chosen is all books); dismissing keeps what was there.
   import Sheet from '../ui/Sheet.svelte'
   import { getBook } from '../data/books'
   import { SECTIONS, describeBooks, tapBook } from '../data/searchFilters'
@@ -18,7 +19,6 @@
   }
 
   function done() {
-    if (!range) return
     request.ondone(range)
     sheet.dismiss()
   }
@@ -34,7 +34,7 @@
         <h2>Books to search</h2>
         <p>{describeBooks(range)}</p>
       </div>
-      <button class="side right pressable tint done" disabled={!range} onclick={done}>Done</button>
+      <button class="side right pressable tint done" onclick={done}>Done</button>
     </div>
   {/snippet}
   <div class="body">
@@ -59,7 +59,6 @@
   .side { width: 72px; flex: none; font: var(--t-body); min-height: 44px; color: var(--tint); text-align: left; }
   .side.right { text-align: right; }
   .done { font-weight: 600; }
-  .done:disabled { color: var(--label-3); }
   /* Accent text on raised fills: lifted towards white in dark, to stay readable. */
   .body { padding: 0 16px 32px; --ink: var(--tint); }
   :global([data-theme='dark']) .body { --ink: color-mix(in srgb, var(--tint) 65%, white); }

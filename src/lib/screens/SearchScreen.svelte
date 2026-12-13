@@ -1,12 +1,14 @@
 <script lang="ts">
   // Search: the Bible (every imported translation, shown in the one being read, misspellings answered with the
   // nearest real words), the owner's own notes and topics, or the study Bible. A search bar in the navigation bar,
-  // the source as a segmented control, and for the Bible one row of filter chips under it: which books, which
-  // translation, the order, and Exact. Each names itself until set, then shows its value, tinted.
+  // the source as a segmented control, and for the Bible one row of filter pills under it, filling it: which books,
+  // which translation, and the order. Each names itself until set, then shows its value, tinted; tapping one opens
+  // its choices as a row of options just below, in place, rather than a floating menu.
   import { onMount } from 'svelte'
-  import { Search as SearchIcon, X, ChevronDown, Check } from '@lucide/svelte'
+  import { Search as SearchIcon, X, ChevronDown } from '@lucide/svelte'
+  import { slide } from 'svelte/transition'
   import Segmented from '../ui/Segmented.svelte'
-  import Menu, { type MenuItem } from '../ui/Menu.svelte'
+  import type { MenuItem } from '../ui/Menu.svelte'
   import { search } from '../searchFilters.svelte'
   import { allBooks, booksLabel, rankByMatch, OLD_TESTAMENT, NEW_TESTAMENT } from '../data/searchFilters'
   import Empty from '../ui/Empty.svelte'
@@ -31,7 +33,7 @@
   type Results =
     | { kind: 'idle' }
     | { kind: 'loading' }
-    | { kind: 'bible'; hits: { verse: Verse; inCurrent: boolean; otherId: number | null }[]; highlight: string[]; shown: string[]; lexicon: LexiconHit[]; exact?: boolean }
+    | { kind: 'bible'; hits: { verse: Verse; inCurrent: boolean; otherId: number | null }[]; highlight: string[]; shown: string[]; lexicon: LexiconHit[] }
     | { kind: 'mine'; passages: PassageWithTags[]; tags: Tag[] }
     | { kind: 'study'; notes: StudyNote[]; articles: Article[] }
   let results = $state<Results>({ kind: 'idle' })
@@ -64,10 +66,10 @@
       { label: NEW_TESTAMENT.name, checked: f.from === 40 && f.to === 66, run: pick(40, 66) },
       { label: getBook(book).name, checked: f.from === book && f.to === book, run: pick(book, book) },
       {
-        label: 'Choose books…',
+        label: 'Choose…',
         run: () => {
           field?.blur()
-          nav.open({ kind: 'books', chosen: allBooks(f) ? null : { from: f.from, to: f.to }, ondone: (r) => { search.filters = { ...search.filters, ...r } } })
+          nav.open({ kind: 'books', chosen: allBooks(f) ? null : { from: f.from, to: f.to }, ondone: (r) => { search.filters = { ...search.filters, ...(r ?? { from: 1, to: 999 }) } } })
         },
       },
     ]
@@ -75,6 +77,15 @@
   const translationItems = $derived<MenuItem[]>([
     { label: 'All translations', checked: only == null, run: () => { search.filters = { ...filters, only: null } } },
     ...(reader.translations ?? []).map((t) => ({ label: t.abbreviation, checked: only?.id === t.id, run: () => { search.filters = { ...filters, only: t.id } } })),
+  ])
+  /** The filter whose choices are showing under the pills, if any. */
+  let openPill = $state<'books' | 'translation' | 'sort' | null>(null)
+  const pills = $derived([
+    { key: 'books' as const, title: 'Books to search', label: booksLabel(filters.from, filters.to), on: !allBooks(filters) },
+    ...((reader.translations ?? []).length > 1
+      ? [{ key: 'translation' as const, title: 'Translation to search', label: only?.abbreviation ?? 'Translation', on: only != null }]
+      : []),
+    { key: 'sort' as const, title: 'Sort by', label: filters.sort === 'best' ? 'Best match' : 'Sort', on: filters.sort === 'best' },
   ])
   const sortItems = $derived<MenuItem[]>([
     { label: 'Bible order', checked: filters.sort === 'bible', run: () => { search.filters = { ...filters, sort: 'bible' } } },
@@ -101,8 +112,8 @@
       show({ kind: 'loading' })
       if (src === 'mine') return show({ kind: 'mine', ...(await db.searchMine(q)) })
       if (src === 'study') return show({ kind: 'study', ...(await db.searchStudy(q)) })
-      const words = f.exact ? null : await vocabulary()
-      const fts = buildQuery(q, (w, prefix) => (!words || words.has(w, prefix) ? [] : words.similar(w, prefix)), f.exact)
+      const words = await vocabulary()
+      const fts = buildQuery(q, (w, prefix) => (words.has(w, prefix) ? [] : words.similar(w, prefix)))
       const lexiconPromise = couldLookupOriginal(q) ? original.searchLexicon(q).catch(() => []) : Promise.resolve<LexiconHit[]>([])
       if (!fts) {
         const lexicon = await lexiconPromise
@@ -114,7 +125,7 @@
       ])
       const typed = new Set(fts.typed)
       const hits = f.sort === 'best' ? rankByMatch(found, (h) => h.verse.text, fts.typed, fts.highlight.filter((w) => !typed.has(w))) : found
-      show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown, lexicon, exact: f.exact })
+      show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown, lexicon })
     }, 220)
   })
   let searchId = 0
@@ -122,14 +133,13 @@
   const terms = $derived(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
 
   /** The text with words matching a term in bold; `anywhere` also matches inside words, as Study search does. */
-  /** `whole`: an exact search bolds whole words only, as it matched them. */
-  function emphasise(text: string, words: string[], anywhere = false, whole = false) {
+  function emphasise(text: string, words: string[], anywhere = false) {
     const out: { t: string; b: boolean }[] = []
     let at = 0
     for (const m of text.matchAll(/[\p{L}\p{N}’']+/gu)) {
       // Folded like the index (accents dropped), so an accented word the search matched is bolded too.
       const w = fold(m[0])
-      const hit = words.some((x) => (whole ? w === x : anywhere ? w.includes(x) : w.startsWith(x)))
+      const hit = words.some((x) => (anywhere ? w.includes(x) : w.startsWith(x)))
       if (m.index! > at) out.push({ t: text.slice(at, m.index), b: false })
       out.push({ t: m[0], b: hit })
       at = m.index! + m[0].length
@@ -198,21 +208,20 @@
       <Segmented options={(reader.hasStudy ? ['bible', 'mine', 'study'] : ['bible', 'mine']) as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
       {#if source === 'bible'}
         <div class="filters" role="group" aria-label="Search filters">
-          <Menu align="left" label="Books to search" header="Search in" items={bookItems}>
-            <span class="chip" class:on={!allBooks(filters)}><span>{booksLabel(filters.from, filters.to)}</span><ChevronDown size={14} strokeWidth={2.4} /></span>
-          </Menu>
-          {#if (reader.translations ?? []).length > 1}
-            <Menu align="left" label="Translation to search" header="Search in" items={translationItems}>
-              <span class="chip" class:on={only != null}><span>{only?.abbreviation ?? 'Translation'}</span><ChevronDown size={14} strokeWidth={2.4} /></span>
-            </Menu>
-          {/if}
-          <Menu align="left" label="Sort results" header="Sort by" items={sortItems}>
-            <span class="chip" class:on={filters.sort === 'best'}><span>{filters.sort === 'best' ? 'Best match' : 'Sort'}</span><ChevronDown size={14} strokeWidth={2.4} /></span>
-          </Menu>
-          <button class="chip toggle" class:on={filters.exact} aria-pressed={filters.exact} onclick={() => { search.filters = { ...filters, exact: !filters.exact } }}>
-            {#if filters.exact}<Check size={14} strokeWidth={2.6} />{/if}<span>Exact</span>
-          </button>
+          {#each pills as p (p.key)}
+            <button class="pill" class:on={p.on} class:open={openPill === p.key} aria-expanded={openPill === p.key} onclick={() => (openPill = openPill === p.key ? null : p.key)}>
+              <span class="pill-label">{p.label}</span><span class="chev"><ChevronDown size={14} strokeWidth={2.4} /></span>
+            </button>
+          {/each}
         </div>
+        {#if openPill}
+          {@const choices = openPill === 'books' ? bookItems : openPill === 'translation' ? translationItems : sortItems}
+          <div class="tray" role="group" aria-label={pills.find((p) => p.key === openPill)?.title} transition:slide={{ duration: 220 }}>
+            {#each choices as c (c.label)}
+              <button class="option" class:on={c.checked} aria-pressed={!!c.checked} onclick={() => { openPill = null; c.run() }}>{c.label}</button>
+            {/each}
+          </div>
+        {/if}
       {/if}
     </div>
   </header>
@@ -262,7 +271,7 @@
           {#each r.hits as h (h.verse.id)}
             <button class="hit row-press" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
               <span class="ref">{chapterName(h.verse.book)} {h.verse.chapter}:{h.verse.verse}{#if !h.inCurrent && !allOther}<span class="other"> · matched in {abbreviations.get(h.otherId ?? 0)}</span>{/if}</span>
-              <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight, false, r.exact) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
+              <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
             </button>
           {/each}
         {/if}
@@ -323,34 +332,48 @@
   .searchbar input::-webkit-search-cancel-button { display: none; }
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
-  /* One row of chips, scrolling sideways (edge to edge) when it doesn't fit; never a second row. */
+  /* The filter pills fill the row, each as wide as its label needs plus an even share of the rest. */
   .filters {
     display: flex;
-    align-items: center;
     gap: 8px;
-    margin: 0 -16px;
-    padding: 0 16px;
-    overflow-x: auto;
-    scrollbar-width: none;
     --ink: var(--tint);
   }
-  .filters::-webkit-scrollbar { display: none; }
-  :global([data-theme='dark']) .filters { --ink: color-mix(in srgb, var(--tint) 65%, white); }
-  .filters :global(.anchor) { min-width: 0; min-height: 36px; flex: none; color: inherit; }
-  .chip {
+  :global([data-theme='dark']) .filters,
+  :global([data-theme='dark']) .tray { --ink: color-mix(in srgb, var(--tint) 65%, white); }
+  .pill {
+    flex: 1 1 auto;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
-    flex: none;
-    height: 32px;
+    height: 34px;
     padding: 0 12px;
     border-radius: 999px;
     background: var(--fill-2);
     color: var(--label);
-    font: 500 14px/18px var(--font-ui);
+    font: 500 15px/20px var(--font-ui);
+    white-space: nowrap;
+    transition: background 0.2s;
+  }
+  .pill-label { overflow: hidden; text-overflow: ellipsis; }
+  .pill.on { background: color-mix(in srgb, var(--tint) 16%, transparent); color: var(--ink); }
+  .pill.open { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tint) 55%, transparent); }
+  .chev { display: grid; flex: none; transition: transform 0.25s var(--ease-ios); }
+  .pill.open .chev { transform: rotate(180deg); }
+  /* A pill's choices, in place under the row: options that wrap, the current one tinted. */
+  .tray { display: flex; flex-wrap: wrap; gap: 8px; --ink: var(--tint); }
+  .option {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: var(--bg);
+    box-shadow: inset 0 0 0 1px var(--separator);
+    color: var(--label);
+    font: 15px/20px var(--font-ui);
     white-space: nowrap;
   }
-  .chip.on { background: color-mix(in srgb, var(--tint) 16%, transparent); color: var(--ink); }
+  .option.on { background: color-mix(in srgb, var(--tint) 16%, transparent); box-shadow: none; color: var(--ink); font-weight: 600; }
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
   .summary { font: var(--t-footnote); color: var(--label-2); margin: 12px 20px 2px; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }
