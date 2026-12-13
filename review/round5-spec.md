@@ -112,3 +112,22 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
   tinted with a tick on the right, and "Choose books…" set apart below a line with a chevron.
 - **Books sheet:** tapping the one chosen book again unselects it. Done with nothing chosen means all books, so Done
   is always enabled.
+
+## Second revision: order by date written, a Verses filter, and more settings
+
+- **Date written** is a third order (Sort pill: Bible order · Best match · Date written; the pill reads "By date").
+  It sorts by an approximate year per book, then Bible order. **Classical** dating is the traditional one: Job, then
+  Moses' Law, through to John's writings. **Critical** dating follows modern scholarship: Amos and Hosea first, the
+  Pentateuch's final form after the exile, Daniel in 165 BC, then 2 Peter last. The Apocrypha (Android) use their
+  usual scholarly dates under either.
+- **Default order in Settings** (Results Order): the Sort pill starts from it. Picking another order lasts until the
+  app closes; picking the Settings order goes back to following Settings.
+- **Verses pill**: All verses · Highlighted · In my notes & topics. It is applied after the text search, against
+  the highlights and the note/topic passages.
+- **The pills never truncate**: each pill is its label's width plus an even share of what's left. When four long
+  labels don't fit, the row scrolls sideways. The Translation pill now reads "Version" so four fit at 390pt.
+- **More settings**:
+  - Search: Correct misspellings, and Hebrew & Greek words.
+  - Date written: Classical or Critical.
+  - Reader: Ask for a verse (the navigator's switch, also here), and Keep screen on. Keep screen on uses a wake lock
+    on the web and keepScreenOn on Android.

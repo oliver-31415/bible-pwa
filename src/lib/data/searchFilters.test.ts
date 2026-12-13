@@ -66,3 +66,32 @@ describe('typed words', () => {
     expect(q.typed).toEqual(['fiath', 'hope'])
   })
 })
+
+describe('date written', () => {
+  it('orders books by when they were written, then by place', async () => {
+    const { byDateWritten, WRITTEN } = await import('./searchFilters')
+    const hits = [
+      { book: 45, chapter: 5, verse: 8 },
+      { book: 1, chapter: 1, verse: 1 },
+      { book: 48, chapter: 2, verse: 20 },
+      { book: 45, chapter: 1, verse: 7 },
+      { book: 43, chapter: 3, verse: 16 },
+      { book: 18, chapter: 1, verse: 1 },
+    ]
+    expect(byDateWritten(hits, (h) => h).map((h) => `${h.book}:${h.chapter}`)).toEqual(['18:1', '1:1', '48:2', '45:1', '45:5', '43:3'])
+    // Critical dating puts Genesis after the exile and Galatians before Romans, both long after Amos's day.
+    expect(byDateWritten(hits, (h) => h, 'critical').map((h) => `${h.book}:${h.chapter}`)).toEqual(['1:1', '18:1', '48:2', '45:1', '45:5', '43:3'])
+    for (const d of ['classical', 'critical'] as const) expect(Array.from({ length: 84 }, (_, i) => i + 1).every((b) => b in WRITTEN[d])).toBe(true)
+  })
+})
+
+describe('only my verses', () => {
+  it('keeps highlighted verses, or verses inside a note or topic', async () => {
+    const { keepMarked, verseKey } = await import('./searchFilters')
+    const hits = [{ book: 43, chapter: 3, verse: 16 }, { book: 43, chapter: 3, verse: 17 }, { book: 1, chapter: 1, verse: 1 }]
+    const at = (h: (typeof hits)[number]) => h
+    expect(keepMarked(hits, at, 'any', new Set(), [])).toHaveLength(3)
+    expect(keepMarked(hits, at, 'highlighted', new Set([verseKey(1, 1, 1)]), [])).toEqual([hits[2]])
+    expect(keepMarked(hits, at, 'mine', new Set(), [{ book: 43, chapter: 3, verseStart: 17, verseEnd: 21 }])).toEqual([hits[1]])
+  })
+})

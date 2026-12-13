@@ -28,6 +28,24 @@
     // After applyTheme's effect has put the new theme's colours on <html>.
     requestAnimationFrame(() => setStatusBar(tone, dimmed, grouped))
   })
+  // Keep screen on: a wake lock while the app is showing. The system drops it when the app is hidden, so it's taken
+  // again on return.
+  $effect(() => {
+    if (!settings.value.keepAwake || !('wakeLock' in navigator)) return
+    let lock: WakeLockSentinel | null = null
+    let live = true
+    const take = () => {
+      if (document.visibilityState !== 'visible' || (lock && !lock.released)) return
+      navigator.wakeLock.request('screen').then((l) => { if (live) lock = l; else l.release() }).catch(() => {})
+    }
+    take()
+    document.addEventListener('visibilitychange', take)
+    return () => {
+      live = false
+      document.removeEventListener('visibilitychange', take)
+      lock?.release().catch(() => {})
+    }
+  })
   onMount(async () => {
     reader.start()
     // Ask the browser to keep the database through storage pressure; installed web apps are usually granted it.

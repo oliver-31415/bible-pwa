@@ -42,7 +42,7 @@
 
 <button class="pill pressable" class:on class:open bind:this={pill} aria-label={title} aria-haspopup="listbox" aria-expanded={open} onclick={toggle}>
   <span class="text">{label}</span>
-  <span class="chev"><ChevronDown size={15} strokeWidth={2.4} /></span>
+  <span class="chev"><ChevronDown size={14} strokeWidth={2.4} /></span>
 </button>
 
 {#if open}
@@ -59,16 +59,18 @@
 {/if}
 
 <style>
-  /* Each pill takes the room its label needs and an even share of the rest, so a row of them fills the width. */
+  /*
+   * Each pill takes the room its label needs and an even share of the rest, so a row of them fills the width. Labels
+   * are never cut short: on a narrow phone with long choices the row scrolls instead.
+   */
   .pill {
-    flex: 1 1 auto;
-    min-width: 0;
+    flex: 1 0 auto;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 3px;
     height: 34px;
-    padding: 0 12px;
+    padding: 0 8px 0 11px;
     border-radius: 999px;
     background: var(--fill-2);
     color: var(--label);

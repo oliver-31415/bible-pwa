@@ -509,6 +509,11 @@ export const api = {
     await ready
     return all<{ verse: number; color: number }>('SELECT verse, color FROM highlights WHERE book = ? AND chapter = ?', [book, chapter])
   },
+  /** Every verse the owner has put in a note or topic, as ranges (for Search's "In my notes & topics"). */
+  async passageRanges() {
+    await ready
+    return all<{ book: number; chapter: number; verseStart: number; verseEnd: number }>('SELECT book, chapter, verseStart, verseEnd FROM passages WHERE book > 0')
+  },
   async highlights() {
     await ready
     return all<{ book: number; chapter: number; verse: number; color: number; createdAt: number }>('SELECT * FROM highlights ORDER BY book, chapter, verse')

@@ -1,21 +1,30 @@
-// Bible search's filters: which books, one translation or all, and the order. The same rules as Android's
+// Bible search's filters: which books, one translation or all, only the owner's own verses, and the order. The same rules as Android's
 // SearchFilters.kt, so the two apps search alike.
 
 import { fold } from './vocabulary'
 import { getBook } from './books'
 
-export type SearchSort = 'bible' | 'best'
+export type SearchSort = 'bible' | 'best' | 'written'
+
+export const SORT_NAMES: Record<SearchSort, string> = { bible: 'Bible order', best: 'Best match', written: 'Date written' }
+
+/** Which verses: any, only highlighted ones, or only ones in the owner's notes and topics. */
+export type SearchMarks = 'any' | 'highlighted' | 'mine'
+
+export const MARKS_NAMES: Record<SearchMarks, string> = { any: 'All verses', highlighted: 'Highlighted', mine: 'In my notes & topics' }
 
 export interface SearchFilters {
   from: number
   to: number
   /** Only verses that match in this translation, shown in its wording; null for all. */
   only: number | null
-  sort: SearchSort
+  /** null: the order chosen in Settings. */
+  sort: SearchSort | null
+  marks: SearchMarks
 }
 
 export const ALL_BOOKS = { from: 1, to: 999 }
-export const defaultFilters = (): SearchFilters => ({ ...ALL_BOOKS, only: null, sort: 'bible' })
+export const defaultFilters = (): SearchFilters => ({ ...ALL_BOOKS, only: null, sort: null, marks: 'any' })
 export const allBooks = (f: { from: number; to: number }) => f.from <= 1 && f.to >= 999
 
 /** A run of books with a name: a testament or a section of the book grid. */
@@ -122,4 +131,75 @@ export function rankByMatch<T>(items: T[], text: (t: T) => string, typed: string
     .map((item, i) => ({ item, i, score: scoreVerse(text(item), typed, alternatives), size: words(text(item)).length }))
     .sort((a, b) => b.score - a.score || a.size - b.size || a.i - b.i)
     .map((x) => x.item)
+}
+
+/** Which dates "Date written" uses: the traditional ones (classical) or those of modern critical scholarship. */
+export type Dating = 'classical' | 'critical'
+
+/** The Apocrypha (Android), by their usual scholarly dates under either dating. */
+const APOCRYPHA_WRITTEN: Readonly<Record<number, number>> = {
+  73: -300, 67: -200, 81: -200, 71: -180, 68: -150, 72: -150, 74: -150, 79: -150, 78: -110, 69: -100, 75: -100,
+  76: -100, 77: -100, 80: -100, 70: -50, 82: -50, 84: 50, 83: 100,
+}
+
+/**
+ * When each book was written, as a year (negative for BC). Approximate, and only for ordering.
+ *
+ * Classical: the dating most traditional study Bibles give. Moses wrote the Law, David most Psalms, Solomon his
+ * books, and the prophets wrote in their own day. Paul's letters come in the order he wrote them, and John's
+ * writings last.
+ *
+ * Critical: the dating common in modern scholarship, by when a book took roughly its present form. The
+ * eighth-century prophets come first. The Deuteronomistic history comes after the exile, then the Pentateuch's
+ * final form, with Daniel in 165 BC. Paul's undisputed letters precede the Gospels, and 2 Peter is last.
+ */
+export const WRITTEN: Readonly<Record<Dating, Readonly<Record<number, number>>>> = {
+  classical: {
+    18: -1500, 1: -1445, 2: -1445, 3: -1444, 4: -1407, 5: -1406, 6: -1390, 7: -1050, 8: -1000, 19: -1000,
+    22: -965, 20: -950, 21: -935, 9: -930, 10: -930, 31: -845, 29: -835, 32: -760, 30: -760, 28: -755, 33: -735,
+    23: -700, 34: -650, 36: -630, 35: -607, 24: -586, 25: -586, 26: -571, 11: -560, 12: -560, 27: -535, 37: -520,
+    38: -518, 17: -470, 15: -440, 13: -430, 14: -430, 16: -430, 39: -430,
+    59: 46, 48: 49, 52: 51, 53: 51, 46: 55, 47: 56, 45: 57, 41: 58, 40: 60, 42: 60, 49: 61, 51: 61, 57: 61, 50: 62,
+    44: 62, 54: 63, 56: 63, 60: 64, 61: 66, 55: 67, 58: 67, 65: 68, 43: 85, 62: 90, 63: 90, 64: 90, 66: 95,
+    ...APOCRYPHA_WRITTEN,
+  },
+  critical: {
+    30: -760, 28: -740, 33: -700, 36: -625, 5: -620, 34: -612, 35: -600, 25: -580, 24: -570, 26: -570, 6: -560,
+    7: -560, 9: -560, 10: -560, 11: -560, 12: -560, 31: -550, 37: -520, 23: -500, 38: -500, 3: -480, 39: -460,
+    1: -450, 2: -450, 4: -450, 8: -450, 18: -450, 20: -400, 29: -400, 32: -400, 15: -350, 16: -350, 13: -350,
+    14: -350, 19: -300, 22: -300, 17: -300, 21: -250, 27: -165,
+    52: 50, 48: 54, 46: 54, 47: 55, 50: 55, 57: 55, 45: 57, 41: 70, 51: 75, 53: 80, 40: 85, 42: 85, 58: 85, 44: 90,
+    49: 90, 59: 90, 60: 90, 43: 95, 66: 95, 62: 100, 63: 100, 64: 100, 65: 100, 54: 110, 55: 110, 56: 110, 61: 120,
+    ...APOCRYPHA_WRITTEN,
+  },
+}
+
+/** Verses in the order their books were written; within a book, in order. */
+export function byDateWritten<T>(items: T[], at: (t: T) => { book: number; chapter: number; verse: number }, dating: Dating = 'classical'): T[] {
+  const years = WRITTEN[dating]
+  const year = (b: number) => years[b] ?? 0
+  return [...items].sort((x, y) => {
+    const a = at(x)
+    const b = at(y)
+    return year(a.book) - year(b.book) || a.book - b.book || a.chapter - b.chapter || a.verse - b.verse
+  })
+}
+
+/** A verse's key in the sets `keepMarked` takes. */
+export const verseKey = (book: number, chapter: number, verse: number) => `${book}:${chapter}:${verse}`
+
+/** Only the verses the owner has highlighted (`highlighted`, by `verseKey`) or put in a note or topic (`passages`). */
+export function keepMarked<T>(
+  items: T[],
+  at: (t: T) => { book: number; chapter: number; verse: number },
+  marks: SearchMarks,
+  highlighted: ReadonlySet<string>,
+  passages: readonly { book: number; chapter: number; verseStart: number; verseEnd: number }[],
+): T[] {
+  if (marks === 'any') return items
+  if (marks === 'highlighted') return items.filter((t) => { const v = at(t); return highlighted.has(verseKey(v.book, v.chapter, v.verse)) })
+  return items.filter((t) => {
+    const v = at(t)
+    return passages.some((p) => p.book === v.book && p.chapter === v.chapter && v.verse >= p.verseStart && v.verse <= p.verseEnd)
+  })
 }

@@ -9,12 +9,12 @@
   import Segmented from '../ui/Segmented.svelte'
   import FilterDropdown, { type FilterChoice as MenuItem } from '../ui/FilterDropdown.svelte'
   import { search } from '../searchFilters.svelte'
-  import { allBooks, booksLabel, rankByMatch, OLD_TESTAMENT, NEW_TESTAMENT } from '../data/searchFilters'
+  import { allBooks, booksLabel, rankByMatch, byDateWritten, keepMarked, verseKey, SORT_NAMES, MARKS_NAMES, type SearchSort, type SearchMarks, OLD_TESTAMENT, NEW_TESTAMENT } from '../data/searchFilters'
   import Empty from '../ui/Empty.svelte'
   import { db } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
   import { reader } from '../reader.svelte'
-  import { tagColor } from '../settings.svelte'
+  import { settings, tagColor } from '../settings.svelte'
   import { getBook, chapterName } from '../data/books'
   import { createVocabulary, buildQuery, fold, type Vocabulary } from '../data/vocabulary'
   import { passageLabel, spanLabel } from '../labels'
@@ -78,23 +78,34 @@
     { label: 'All translations', checked: only == null, run: () => { search.filters = { ...filters, only: null } } },
     ...(reader.translations ?? []).map((t) => ({ label: t.abbreviation, checked: only?.id === t.id, run: () => { search.filters = { ...filters, only: t.id } } })),
   ])
-  const sortItems = $derived<MenuItem[]>([
-    { label: 'Bible order', checked: filters.sort === 'bible', run: () => { search.filters = { ...filters, sort: 'bible' } } },
-    { label: 'Best match', checked: filters.sort === 'best', run: () => { search.filters = { ...filters, sort: 'best' } } },
-  ])
+  /** The order in effect: the one picked here, else the one chosen in Settings. */
+  const sort = $derived<SearchSort>(filters.sort ?? settings.value.searchOrder)
+  const sortItems = $derived<MenuItem[]>(
+    (['bible', 'best', 'written'] as SearchSort[]).map((s) => ({
+      label: SORT_NAMES[s],
+      checked: sort === s,
+      // Picking the Settings order goes back to following Settings.
+      run: () => { search.filters = { ...filters, sort: s === settings.value.searchOrder ? null : s } },
+    })),
+  )
+  const marksItems = $derived<MenuItem[]>(
+    (['any', 'highlighted', 'mine'] as SearchMarks[]).map((m) => ({ label: MARKS_NAMES[m], checked: filters.marks === m, run: () => { search.filters = { ...filters, marks: m } } })),
+  )
   const pills = $derived([
     { key: 'books', title: 'Books to search', label: booksLabel(filters.from, filters.to), on: !allBooks(filters), items: bookItems },
     ...((reader.translations ?? []).length > 1
-      ? [{ key: 'translation', title: 'Translation to search', label: only?.abbreviation ?? 'Translation', on: only != null, items: translationItems }]
+      ? [{ key: 'translation', title: 'Translation to search', label: only?.abbreviation ?? 'Version', on: only != null, items: translationItems }]
       : []),
-    { key: 'sort', title: 'Sort by', label: filters.sort === 'best' ? 'Best match' : 'Sort', on: filters.sort === 'best', items: sortItems },
+    { key: 'marks', title: 'Which verses', label: { any: 'Verses', highlighted: 'Highlighted', mine: 'My notes' }[filters.marks], on: filters.marks !== 'any', items: marksItems },
+    { key: 'sort', title: 'Sort by', label: { bible: 'Sort', best: 'Best match', written: 'By date' }[sort], on: sort !== 'bible', items: sortItems },
   ])
   const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
 
   let timer: ReturnType<typeof setTimeout> | undefined
   $effect(() => {
     const q = query.trim()
-    const [src, f, t, o] = [source, filters, reader.translation, only]
+    const { dating, fixSpelling: spelling, originalInSearch: withOriginal } = settings.value
+    const [src, f, t, o, order] = [source, filters, reader.translation, only, sort]
     clearTimeout(timer)
     if (!q || !t) {
       results = { kind: 'idle' }
@@ -111,18 +122,24 @@
       if (src === 'mine') return show({ kind: 'mine', ...(await db.searchMine(q)) })
       if (src === 'study') return show({ kind: 'study', ...(await db.searchStudy(q)) })
       const words = await vocabulary()
-      const fts = buildQuery(q, (w, prefix) => (words.has(w, prefix) ? [] : words.similar(w, prefix)))
-      const lexiconPromise = couldLookupOriginal(q) ? original.searchLexicon(q).catch(() => []) : Promise.resolve<LexiconHit[]>([])
+      const fts = buildQuery(q, (w, prefix) => (!spelling || words.has(w, prefix) ? [] : words.similar(w, prefix)))
+      const lexiconPromise = withOriginal && couldLookupOriginal(q) ? original.searchLexicon(q).catch(() => []) : Promise.resolve<LexiconHit[]>([])
       if (!fts) {
         const lexicon = await lexiconPromise
         return show(lexicon.length ? { kind: 'bible', hits: [], highlight: [], shown: [], lexicon } : { kind: 'idle' })
       }
-      const [found, lexicon] = await Promise.all([
+      const [searched, lexicon, highlighted, passages] = await Promise.all([
         db.search(o?.id ?? t.id, fts.match, f.from, f.to, 1000, o?.id ?? null).catch(() => []),
         lexiconPromise,
+        f.marks === 'highlighted' ? db.highlights().then((hs) => new Set(hs.map((h) => verseKey(h.book, h.chapter, h.verse)))) : new Set<string>(),
+        f.marks === 'mine' ? db.passageRanges() : [],
       ])
+      const found = keepMarked(searched, (h) => h.verse, f.marks, highlighted, passages)
       const typed = new Set(fts.typed)
-      const hits = f.sort === 'best' ? rankByMatch(found, (h) => h.verse.text, fts.typed, fts.highlight.filter((w) => !typed.has(w))) : found
+      const hits =
+        order === 'best' ? rankByMatch(found, (h) => h.verse.text, fts.typed, fts.highlight.filter((w) => !typed.has(w)))
+        : order === 'written' ? byDateWritten(found, (h) => h.verse, dating)
+        : found
       show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown, lexicon })
     }, 220)
   })
@@ -321,7 +338,8 @@
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
   /* The filter pills fill the row (each sizes itself in FilterDropdown). */
-  .filters { display: flex; gap: 8px; }
+  .filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+  .filters::-webkit-scrollbar { display: none; }
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
   .summary { font: var(--t-footnote); color: var(--label-2); margin: 12px 20px 2px; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }

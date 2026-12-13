@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Settings, as an iOS grouped table: the Bibles (and which one the app opens in), backup and restore of the
-  // owner's study data in the Android app's format, and appearance.
+  // Settings, as an iOS grouped table: the Bibles (and which one the app opens in), how search orders verses, backup
+  // and restore of the owner's study data in the Android app's format, and appearance.
   import { onMount } from 'svelte'
   import { Plus, Download, Upload, Check, Ellipsis, Trash2 } from '@lucide/svelte'
   import Menu from '../ui/Menu.svelte'
@@ -17,10 +17,17 @@
   import { exportBackup, parseBackup } from '../data/backup'
   import { download, ensureOriginal, originalStatus, refreshOriginalStatus, removeOriginal } from '../original/client.svelte'
   import type { Translation } from '../types'
+  import type { Dating, SearchSort } from '../data/searchFilters'
 
   const s = $derived(settings.value)
   const translations = $derived(reader.translations ?? [])
   const choosable = $derived(translations.length > 1)
+  const orders: { id: SearchSort; title: string; subtitle: string }[] = [
+    { id: 'bible', title: 'Bible order', subtitle: 'Genesis to Revelation' },
+    { id: 'best', title: 'Best match', subtitle: 'Verses with all your words, close together, first' },
+    { id: 'written', title: 'Date written', subtitle: 'Oldest book first, by classical or critical dating' },
+  ]
+  const datings: Dating[] = ['classical', 'critical']
 
   function remove(t: Translation) {
     nav.confirm({
@@ -164,6 +171,28 @@
       {/if}
     </div>
     <ImportButton bind:this={biblePicker} onpick={(file) => nav.open({ kind: 'import', file })} />
+  </Group>
+
+  <Group header="Search">
+    <Row title="Correct Misspellings" subtitle="Also searches close spellings of a word the Bible doesn’t have">{#snippet trailing()}<Toggle checked={s.fixSpelling} label="Correct misspellings" onchange={(v) => settings.update({ fixSpelling: v })} />{/snippet}</Row>
+    <Row title="Hebrew &amp; Greek Words" subtitle="Lists matching original words above the verses">{#snippet trailing()}<Toggle checked={s.originalInSearch} label="Hebrew and Greek words" onchange={(v) => settings.update({ originalInSearch: v })} />{/snippet}</Row>
+  </Group>
+
+  <Group header="Results Order" footer="How Bible search lists verses. Sort in Search changes it until you close the app.">
+    {#each orders as o (o.id)}
+      <Row title={o.title} subtitle={o.subtitle} onclick={() => settings.update({ searchOrder: o.id })}>
+        {#snippet trailing()}{#if s.searchOrder === o.id}<Check size={20} strokeWidth={2.6} class="check" />{/if}{/snippet}
+      </Row>
+    {/each}
+  </Group>
+
+  <Group header="Date written" footer={s.dating === 'classical' ? 'The traditional dates: Moses wrote the Law, David most Psalms, the prophets in their own day; John’s writings come last.' : 'The dates of modern scholarship, by when each book took its present form: Amos and Hosea first, the Law after the exile, Daniel in 165 BC; 2 Peter last.'}>
+    <div class="cell padded"><Segmented options={datings} value={s.dating} label={(d) => (d === 'classical' ? 'Classical' : 'Critical')} onchange={(d) => settings.update({ dating: d })} /></div>
+  </Group>
+
+  <Group header="Reader">
+    <Row title="Ask for a Verse" subtitle="Going to a chapter, pick the verse too">{#snippet trailing()}<Toggle checked={s.pickVerse} label="Ask for a verse" onchange={(v) => settings.update({ pickVerse: v })} />{/snippet}</Row>
+    <Row title="Keep Screen On" subtitle="The phone won’t lock while the app is open">{#snippet trailing()}<Toggle checked={s.keepAwake} label="Keep screen on" onchange={(v) => settings.update({ keepAwake: v })} />{/snippet}</Row>
   </Group>
 
   <Group header="Backup" footer="{backedUp}Your topics, notes and highlights, in the same format as the Android app. Bibles aren’t included; add them again from their files.">
