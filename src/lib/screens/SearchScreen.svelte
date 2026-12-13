@@ -2,13 +2,12 @@
   // Search: the Bible (every imported translation, shown in the one being read, misspellings answered with the
   // nearest real words), the owner's own notes and topics, or the study Bible. A search bar in the navigation bar,
   // the source as a segmented control, and for the Bible one row of filter pills under it, filling it: which books,
-  // which translation, and the order. Each names itself until set, then shows its value, tinted; tapping one opens
-  // its choices as a row of options just below, in place, rather than a floating menu.
+  // which translation, and the order. Each names itself until set, then shows its value, tinted, and drops its
+  // choices below it.
   import { onMount } from 'svelte'
   import { Search as SearchIcon, X, ChevronDown } from '@lucide/svelte'
-  import { slide } from 'svelte/transition'
   import Segmented from '../ui/Segmented.svelte'
-  import type { MenuItem } from '../ui/Menu.svelte'
+  import FilterDropdown, { type FilterChoice as MenuItem } from '../ui/FilterDropdown.svelte'
   import { search } from '../searchFilters.svelte'
   import { allBooks, booksLabel, rankByMatch, OLD_TESTAMENT, NEW_TESTAMENT } from '../data/searchFilters'
   import Empty from '../ui/Empty.svelte'
@@ -66,7 +65,8 @@
       { label: NEW_TESTAMENT.name, checked: f.from === 40 && f.to === 66, run: pick(40, 66) },
       { label: getBook(book).name, checked: f.from === book && f.to === book, run: pick(book, book) },
       {
-        label: 'Choose…',
+        label: 'Choose books…',
+        more: true,
         run: () => {
           field?.blur()
           nav.open({ kind: 'books', chosen: allBooks(f) ? null : { from: f.from, to: f.to }, ondone: (r) => { search.filters = { ...search.filters, ...(r ?? { from: 1, to: 999 }) } } })
@@ -78,18 +78,16 @@
     { label: 'All translations', checked: only == null, run: () => { search.filters = { ...filters, only: null } } },
     ...(reader.translations ?? []).map((t) => ({ label: t.abbreviation, checked: only?.id === t.id, run: () => { search.filters = { ...filters, only: t.id } } })),
   ])
-  /** The filter whose choices are showing under the pills, if any. */
-  let openPill = $state<'books' | 'translation' | 'sort' | null>(null)
-  const pills = $derived([
-    { key: 'books' as const, title: 'Books to search', label: booksLabel(filters.from, filters.to), on: !allBooks(filters) },
-    ...((reader.translations ?? []).length > 1
-      ? [{ key: 'translation' as const, title: 'Translation to search', label: only?.abbreviation ?? 'Translation', on: only != null }]
-      : []),
-    { key: 'sort' as const, title: 'Sort by', label: filters.sort === 'best' ? 'Best match' : 'Sort', on: filters.sort === 'best' },
-  ])
   const sortItems = $derived<MenuItem[]>([
     { label: 'Bible order', checked: filters.sort === 'bible', run: () => { search.filters = { ...filters, sort: 'bible' } } },
     { label: 'Best match', checked: filters.sort === 'best', run: () => { search.filters = { ...filters, sort: 'best' } } },
+  ])
+  const pills = $derived([
+    { key: 'books', title: 'Books to search', label: booksLabel(filters.from, filters.to), on: !allBooks(filters), items: bookItems },
+    ...((reader.translations ?? []).length > 1
+      ? [{ key: 'translation', title: 'Translation to search', label: only?.abbreviation ?? 'Translation', on: only != null, items: translationItems }]
+      : []),
+    { key: 'sort', title: 'Sort by', label: filters.sort === 'best' ? 'Best match' : 'Sort', on: filters.sort === 'best', items: sortItems },
   ])
   const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
 
@@ -209,19 +207,9 @@
       {#if source === 'bible'}
         <div class="filters" role="group" aria-label="Search filters">
           {#each pills as p (p.key)}
-            <button class="pill" class:on={p.on} class:open={openPill === p.key} aria-expanded={openPill === p.key} onclick={() => (openPill = openPill === p.key ? null : p.key)}>
-              <span class="pill-label">{p.label}</span><span class="chev"><ChevronDown size={14} strokeWidth={2.4} /></span>
-            </button>
+            <FilterDropdown label={p.label} title={p.title} on={p.on} items={p.items} />
           {/each}
         </div>
-        {#if openPill}
-          {@const choices = openPill === 'books' ? bookItems : openPill === 'translation' ? translationItems : sortItems}
-          <div class="tray" role="group" aria-label={pills.find((p) => p.key === openPill)?.title} transition:slide={{ duration: 220 }}>
-            {#each choices as c (c.label)}
-              <button class="option" class:on={c.checked} aria-pressed={!!c.checked} onclick={() => { openPill = null; c.run() }}>{c.label}</button>
-            {/each}
-          </div>
-        {/if}
       {/if}
     </div>
   </header>
@@ -332,48 +320,8 @@
   .searchbar input::-webkit-search-cancel-button { display: none; }
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
-  /* The filter pills fill the row, each as wide as its label needs plus an even share of the rest. */
-  .filters {
-    display: flex;
-    gap: 8px;
-    --ink: var(--tint);
-  }
-  :global([data-theme='dark']) .filters,
-  :global([data-theme='dark']) .tray { --ink: color-mix(in srgb, var(--tint) 65%, white); }
-  .pill {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 999px;
-    background: var(--fill-2);
-    color: var(--label);
-    font: 500 15px/20px var(--font-ui);
-    white-space: nowrap;
-    transition: background 0.2s;
-  }
-  .pill-label { overflow: hidden; text-overflow: ellipsis; }
-  .pill.on { background: color-mix(in srgb, var(--tint) 16%, transparent); color: var(--ink); }
-  .pill.open { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--tint) 55%, transparent); }
-  .chev { display: grid; flex: none; transition: transform 0.25s var(--ease-ios); }
-  .pill.open .chev { transform: rotate(180deg); }
-  /* A pill's choices, in place under the row: options that wrap, the current one tinted. */
-  .tray { display: flex; flex-wrap: wrap; gap: 8px; --ink: var(--tint); }
-  .option {
-    height: 34px;
-    padding: 0 14px;
-    border-radius: 999px;
-    background: var(--bg);
-    box-shadow: inset 0 0 0 1px var(--separator);
-    color: var(--label);
-    font: 15px/20px var(--font-ui);
-    white-space: nowrap;
-  }
-  .option.on { background: color-mix(in srgb, var(--tint) 16%, transparent); box-shadow: none; color: var(--ink); font-weight: 600; }
+  /* The filter pills fill the row (each sizes itself in FilterDropdown). */
+  .filters { display: flex; gap: 8px; }
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
   .summary { font: var(--t-footnote); color: var(--label-2); margin: 12px 20px 2px; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }

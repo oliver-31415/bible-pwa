@@ -107,7 +107,8 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
 
 - **Exact is gone**, the pill and the feature.
 - **The pills fill the row**, each as wide as its label needs plus an even share of what's left.
-- **No dropdown menus:** tapping a pill shows its choices as a row of option pills just below, in place, with the
-  current one tinted. Choosing one applies it and closes the row; tapping the open pill closes it.
+- **Nicer dropdowns** (the owner wanted dropdowns, just better looking; an inline option row was tried and rejected):
+  a solid rounded panel just under the pill, at least as wide as it, no header, compact rows, the current choice
+  tinted with a tick on the right, and "Choose books…" set apart below a line with a chevron.
 - **Books sheet:** tapping the one chosen book again unselects it. Done with nothing chosen means all books, so Done
   is always enabled.
