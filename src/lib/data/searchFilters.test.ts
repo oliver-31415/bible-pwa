@@ -81,7 +81,10 @@ describe('date written', () => {
     expect(byDateWritten(hits, (h) => h).map((h) => `${h.book}:${h.chapter}`)).toEqual(['18:1', '1:1', '48:2', '45:1', '45:5', '43:3'])
     // Critical dating puts Genesis after the exile and Galatians before Romans, both long after Amos's day.
     expect(byDateWritten(hits, (h) => h, 'critical').map((h) => `${h.book}:${h.chapter}`)).toEqual(['1:1', '18:1', '48:2', '45:1', '45:5', '43:3'])
-    for (const d of ['classical', 'critical'] as const) expect(Array.from({ length: 84 }, (_, i) => i + 1).every((b) => b in WRITTEN[d])).toBe(true)
+    // Rabbinic dating has Job with the Law (Moses wrote both); Events starts at Creation and puts Luke's births first.
+    expect(byDateWritten(hits, (h) => h, 'rabbinic').map((h) => `${h.book}:${h.chapter}`)).toEqual(['1:1', '18:1', '48:2', '45:1', '45:5', '43:3'])
+    expect(byDateWritten([{ book: 40, chapter: 1, verse: 1 }, { book: 42, chapter: 1, verse: 5 }, { book: 1, chapter: 1, verse: 1 }], (h) => h, 'events').map((h) => h.book)).toEqual([1, 42, 40])
+    for (const d of ['classical', 'rabbinic', 'critical', 'events'] as const) expect(Array.from({ length: 84 }, (_, i) => i + 1).every((b) => b in WRITTEN[d])).toBe(true)
   })
 })
 

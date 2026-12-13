@@ -78,14 +78,12 @@
     { label: 'All translations', checked: only == null, run: () => { search.filters = { ...filters, only: null } } },
     ...(reader.translations ?? []).map((t) => ({ label: t.abbreviation, checked: only?.id === t.id, run: () => { search.filters = { ...filters, only: t.id } } })),
   ])
-  /** The order in effect: the one picked here, else the one chosen in Settings. */
-  const sort = $derived<SearchSort>(filters.sort ?? settings.value.searchOrder)
+  const sort = $derived(filters.sort)
   const sortItems = $derived<MenuItem[]>(
     (['bible', 'best', 'written'] as SearchSort[]).map((s) => ({
       label: SORT_NAMES[s],
       checked: sort === s,
-      // Picking the Settings order goes back to following Settings.
-      run: () => { search.filters = { ...filters, sort: s === settings.value.searchOrder ? null : s } },
+      run: () => { search.filters = { ...filters, sort: s } },
     })),
   )
   const marksItems = $derived<MenuItem[]>(

@@ -1,7 +1,7 @@
 // The owner's preferences, as on Android (data/Prefs.kt), kept in localStorage, and the theme they produce.
 
 import { Hct, argbFromHex, hexFromArgb } from '@material/material-color-utilities'
-import type { Dating, SearchSort } from './data/searchFilters'
+import type { Dating } from './data/searchFilters'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ReadingFont = 'system' | 'literata' | 'garamond' | 'sans'
@@ -63,9 +63,7 @@ export interface Settings {
   pickVerse: boolean
   /** The translation the app opens in; 0 means whichever was read last. */
   defaultTranslation: number
-  /** How Bible search results are ordered, unless Search's Sort button changes it for the session. */
-  searchOrder: SearchSort
-  /** The dates "Date written" orders by. */
+  /** The dates Search's Chronological order goes by. */
   dating: Dating
   /** Bible search also looks for close spellings of a word that isn't in the Bible. */
   fixSpelling: boolean
@@ -94,7 +92,6 @@ const DEFAULTS: Settings = {
   studyButton: true,
   pickVerse: false,
   defaultTranslation: 0,
-  searchOrder: 'bible',
   dating: 'classical',
   fixSpelling: true,
   originalInSearch: true,

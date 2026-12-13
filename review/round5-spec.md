@@ -131,3 +131,15 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
   - Date written: Classical or Critical.
   - Reader: Ask for a verse (the navigator's switch, also here), and Keep screen on. Keep screen on uses a wake lock
     on the web and keepScreenOn on Android.
+
+## Third revision
+
+- **No default order setting.** The owner didn't want it, so Sort always starts at Bible order.
+- **Four datings** under Settings › Chronological Order. Sort's option is now "Chronological"; its pill still reads
+  "By date".
+  - Classical: when each book was written, by traditional dates.
+  - Rabbinic: the Talmud's authors (Bava Batra 14b–15a), with Job beside the Law. The New Testament uses the
+    classical dates.
+  - Critical: when each book was written, by modern scholarship.
+  - Events: when each book's story begins. Genesis starts at Creation, Luke and Matthew at the births, and the
+    letters come when they were sent.

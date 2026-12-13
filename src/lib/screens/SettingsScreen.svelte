@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings, as an iOS grouped table: the Bibles (and which one the app opens in), how search orders verses, backup
+  // Settings, as an iOS grouped table: the Bibles (and which one the app opens in), search and its chronological order, backup
   // and restore of the owner's study data in the Android app's format, and appearance.
   import { onMount } from 'svelte'
   import { Plus, Download, Upload, Check, Ellipsis, Trash2 } from '@lucide/svelte'
@@ -17,17 +17,11 @@
   import { exportBackup, parseBackup } from '../data/backup'
   import { download, ensureOriginal, originalStatus, refreshOriginalStatus, removeOriginal } from '../original/client.svelte'
   import type { Translation } from '../types'
-  import type { Dating, SearchSort } from '../data/searchFilters'
+  import { DATINGS } from '../data/searchFilters'
 
   const s = $derived(settings.value)
   const translations = $derived(reader.translations ?? [])
   const choosable = $derived(translations.length > 1)
-  const orders: { id: SearchSort; title: string; subtitle: string }[] = [
-    { id: 'bible', title: 'Bible order', subtitle: 'Genesis to Revelation' },
-    { id: 'best', title: 'Best match', subtitle: 'Verses with all your words, close together, first' },
-    { id: 'written', title: 'Date written', subtitle: 'Oldest book first, by classical or critical dating' },
-  ]
-  const datings: Dating[] = ['classical', 'critical']
 
   function remove(t: Translation) {
     nav.confirm({
@@ -178,16 +172,12 @@
     <Row title="Hebrew &amp; Greek Words" subtitle="Lists matching original words above the verses">{#snippet trailing()}<Toggle checked={s.originalInSearch} label="Hebrew and Greek words" onchange={(v) => settings.update({ originalInSearch: v })} />{/snippet}</Row>
   </Group>
 
-  <Group header="Results Order" footer="How Bible search lists verses. Sort in Search changes it until you close the app.">
-    {#each orders as o (o.id)}
-      <Row title={o.title} subtitle={o.subtitle} onclick={() => settings.update({ searchOrder: o.id })}>
-        {#snippet trailing()}{#if s.searchOrder === o.id}<Check size={20} strokeWidth={2.6} class="check" />{/if}{/snippet}
+  <Group header="Chronological Order" footer="How Search’s Sort › Chronological lists verses. Each book has one approximate date.">
+    {#each DATINGS as d (d.id)}
+      <Row title={d.title} subtitle={d.about} onclick={() => settings.update({ dating: d.id })}>
+        {#snippet trailing()}{#if s.dating === d.id}<Check size={20} strokeWidth={2.6} class="check" />{/if}{/snippet}
       </Row>
     {/each}
-  </Group>
-
-  <Group header="Date written" footer={s.dating === 'classical' ? 'The traditional dates: Moses wrote the Law, David most Psalms, the prophets in their own day; John’s writings come last.' : 'The dates of modern scholarship, by when each book took its present form: Amos and Hosea first, the Law after the exile, Daniel in 165 BC; 2 Peter last.'}>
-    <div class="cell padded"><Segmented options={datings} value={s.dating} label={(d) => (d === 'classical' ? 'Classical' : 'Critical')} onchange={(d) => settings.update({ dating: d })} /></div>
   </Group>
 
   <Group header="Reader">
