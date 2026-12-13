@@ -1,0 +1,104 @@
+# Round 5: search filters (both apps)
+
+The owner asked: "add more search filters in a clean looking way just so you can do exact search, or just in one
+book or a range of books or only one translation, or order by. Try make this clean and not overwhelming."
+
+Both apps get the same design. Android: Kotlin/Compose (`/home/oliver/Projects/bible-app`). PWA: Svelte 5
+(`/home/oliver/Projects/bible-pwa`). Claude builds Android; Gemini (Neon) builds the PWA; each reviews the other.
+
+## Hard rules
+
+- No scripture text in the repo, in tests either: tests use made-up sentences. References, book names are fine.
+- Don't commit or push; the lead does after review.
+- No UI testing on the owner's desktop. PWA: Playwright WebKit in Docker (see "Testing"). Light and dark mode both.
+
+## The filter row
+
+Under the Bible / Mine / Study tabs, **only on the Bible tab**, the current All / OT / NT / <book> segmented
+control is replaced by one row of compact chips, scrolling sideways if it doesn't fit (no wrapping, no second row):
+
+`[Books ▾] [Translation ▾] [Sort ▾] [Exact]`
+
+- A chip at its default shows its category name, untinted. Once set, it shows the value and is tinted (the same
+  look as the `Translated` / book chips in a word's every-use list, which already exist in each app; reuse them).
+- Mine and Study tabs show no chips (as today they show no scope bar).
+- Filters last for the app session: leaving Search and opening it again keeps them (Android: hold them in the
+  `ReaderViewModel`; PWA: module-level `$state`). They don't persist across restarts.
+
+### Books
+
+Menu (header "Search in"): `All books` ✓, `Old Testament`, `New Testament`, `<the book being read>` (e.g. "John"),
+`Apocrypha` (Android only, only when the Apocrypha setting is on), then `Choose books…`.
+
+`Choose books…` opens a sheet titled **Books to search**:
+
+- The books as a grid of short names (like the navigator's book grid), in sections with a header each:
+  Law 1–5, History 6–17, Wisdom 18–22, Prophets 23–39, [Apocrypha 67–84, Android, setting on], Gospels & Acts 40–44,
+  Letters & Revelation 45–66.
+- Tapping a section header selects exactly that section.
+- Tapping a book selects just that book. Tapping a second book then selects every book from the first to the second
+  (in either order). A third tap starts again with just that book. If the two taps fall on different sides of the
+  Apocrypha boundary (one in 67–84, one not), the second tap just starts again.
+- Selected books are tinted; a line under the title says what's chosen ("Genesis – Deuteronomy", "Romans") or,
+  with nothing yet chosen, "Tap a book, or two to search the books between".
+- A `Done` button applies (disabled until something's chosen); dismissing discards.
+- Opening it shows the current selection.
+
+Chip label: `Books` (all), `Old Testament`, `New Testament`, `Apocrypha`, a section's name when it is exactly a
+section, a single book's name (short form if longer than 12 characters), or a range as `Gen–Deut` (short names,
+en dash).
+
+The search itself is still one `book BETWEEN from AND to` range. Android's Apocrypha setting still clamps "All books"
+as it does today.
+
+### Translation (only with two or more translations)
+
+Menu (header "Search in"): `All translations` ✓, then each translation by abbreviation (with its name if the
+data has one). Chip label: `Translation`, or the abbreviation (`ESV`).
+
+With a translation chosen, only verses that match **in that translation** are found, and they're shown **in that
+translation's** wording (so the bold words line up). The search field's placeholder becomes "Search ESV".
+Implementation: the search query gains an "only" translation (0/null = all): the inner `WHERE` adds
+`AND translationId = :only` and the outer join shows the verse in `:only` instead of the reader's translation.
+
+### Sort
+
+Menu (header "Sort by"): `Bible order` ✓, `Best match`. Chip label: `Sort`, or `Best match`.
+
+Best match reorders the hits (the same up-to-1000 the query already returns) with a pure, tested function, the same
+in both apps (`SearchRank.kt` / `src/lib/data/searchRank.ts`):
+
+- Fold the verse into words the way the search does (lowercase, accents off, letters and digits).
+- The query words are the words typed (from quoted phrases and loose words, after the possessive / hyphen clean-up
+  `buildQuery` already does), not the spelling alternatives.
+- Score: for each query word, +3 if the verse has it as a whole word, else +1 if a verse word starts with it or
+  equals one of the spelling alternatives. +1 for each further whole-word occurrence of any query word, at most +3
+  in all. With two or more query words: +6 if they appear together in order (a phrase), else +2 if all of them
+  appear within a window of (number of query words + 3) words.
+- Higher score first; then fewer words in the verse; then Bible order.
+- In Best match, results are one flat list (no per-book grouping if a view groups them).
+
+### Exact
+
+A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact phrase of whole words:
+
+- No spelling alternatives, no prefix match on the last word, quotes ignored. "love" finds "love" but not
+  "loved"; "love one another" finds only that phrase.
+- `buildQuery(input, alternatives, exact = true)`: match is `"w1 w2 …"` (one quoted phrase, no `*`), highlight is the
+  words, shown (the "also searched" list) is empty.
+- Bold in the results matches whole words only (not prefixes) when Exact is on.
+
+## Not changing
+
+- The Hebrew & Greek section above verse results ignores the filters.
+- Mine and Study searches are untouched.
+- Results still open as they do now (the reader lands on the verse and lights it).
+
+## Testing
+
+- Unit tests: `buildQuery` exact mode; the ranking function (made-up sentences); the books label function; the
+  range-picking rule (tap one, tap two either order, third tap restarts, Apocrypha boundary).
+- PWA in WebKit (Docker `mcr.microsoft.com/playwright:v1.65.2-noble`, `--network host`), light and dark,
+  screenshots into `review/round5-pwa/` (git-ignored PNGs): the chip row at default; each menu open; the Books sheet
+  with a range chosen; results with a range, a translation, Best match and Exact on ("love" exact vs not); the row
+  scrolled when all chips are set.

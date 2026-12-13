@@ -209,10 +209,10 @@ export const api = {
   },
 
   /**
-   * Matches every translation, then shows each matching verse in translation `t`. The full-text match runs once, as
+   * Matches every translation (or only `only`, when given), then shows each matching verse in translation `t`. The full-text match runs once, as
    * a subquery: joining on it lets SQLite re-evaluate MATCH per row, which is very slow.
    */
-  async search(t: number, match: string, fromBook: number, toBook: number, limit: number) {
+  async search(t: number, match: string, fromBook: number, toBook: number, limit: number, only: number | null = null) {
     await ready
     return all(
       `SELECT v.*, h.inCurrent AS inCurrent, h.otherId AS otherId FROM (
@@ -221,11 +221,12 @@ export const api = {
          FROM verses
          WHERE id IN (SELECT rowid FROM verses_fts WHERE verses_fts MATCH ?)
            AND book BETWEEN ? AND ?
+           AND (? IS NULL OR translationId = ?)
          GROUP BY book, chapter, verse
        ) AS h
        JOIN verses AS v ON v.translationId = ? AND v.book = h.book AND v.chapter = h.chapter AND v.verse = h.verse
        ORDER BY v.book, v.chapter, v.verse LIMIT ?`,
-      [t, t, match, fromBook, toBook, t, limit],
+      [t, t, match, fromBook, toBook, only, only, t, limit],
     ).map((r) => ({ verse: verse(r), inCurrent: bool(r.inCurrent), otherId: r.otherId == null ? null : Number(r.otherId) }))
   },
   /** Every word in the index with how many verses hold it, for spelling suggestions. */

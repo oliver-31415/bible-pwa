@@ -9,6 +9,8 @@ export interface FtsQuery {
   match: string
   highlight: string[]
   shown: string[]
+  /** The words as typed (folded), without the other spellings searched. */
+  typed: string[]
 }
 
 export interface Vocabulary {
@@ -176,7 +178,13 @@ const ANY_QUOTED = /"[^"]*"/g
 export function buildQuery(
   input: string,
   alternatives: (word: string, prefix: boolean) => Alternative[] = () => [],
+  /** The whole input as one phrase of whole words: no other spellings, no prefix, quotes ignored. */
+  exact = false,
 ): FtsQuery | null {
+  if (exact) {
+    const all = [...input.replace(POSSESSIVE, '').matchAll(TOKEN)].map((t) => fold(t[0]))
+    return all.length ? { match: `"${all.join(' ')}"`, highlight: all, shown: [], typed: all } : null
+  }
   // "God's" → god (not god + any word starting with s); "self-control" → the phrase "self control".
   const cleaned = input
     .replace(POSSESSIVE, '')
@@ -213,6 +221,7 @@ export function buildQuery(
     match: parts.join(' AND '),
     highlight,
     shown: [...new Set(shown)],
+    typed: [...phrases.flat(), ...words],
   }
 }
 

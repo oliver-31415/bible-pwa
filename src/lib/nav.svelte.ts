@@ -38,6 +38,8 @@ export type SheetRequest =
   | { kind: 'compare'; book: number; chapter: number; start: number; end: number }
   | { kind: 'annotate'; book: number; chapter: number; start: number; end: number; passageId?: number; focusNote?: boolean; seed?: string }
   | { kind: 'reading' }
+  /** Search's "Books to search": the books chosen now (null for all), and where Done sends the new choice. */
+  | { kind: 'books'; chosen: { from: number; to: number } | null; ondone: (range: { from: number; to: number }) => void }
   | { kind: 'import'; file: File }
   | { kind: 'addVerse'; tagId: number }
   | { kind: 'topicEdit'; tagId?: number }

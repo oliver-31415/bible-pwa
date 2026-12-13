@@ -1,11 +1,14 @@
 <script lang="ts">
   // Search: the Bible (every imported translation, shown in the one being read, misspellings answered with the
   // nearest real words), the owner's own notes and topics, or the study Bible. A search bar in the navigation bar,
-  // the source as a segmented control, and for the Bible a scope bar under it (All · OT · NT · this book), as
-  // UISearchController shows scope buttons.
+  // the source as a segmented control, and for the Bible one row of filter chips under it: which books, which
+  // translation, the order, and Exact. Each names itself until set, then shows its value, tinted.
   import { onMount } from 'svelte'
-  import { Search as SearchIcon, X } from '@lucide/svelte'
+  import { Search as SearchIcon, X, ChevronDown, Check } from '@lucide/svelte'
   import Segmented from '../ui/Segmented.svelte'
+  import Menu, { type MenuItem } from '../ui/Menu.svelte'
+  import { search } from '../searchFilters.svelte'
+  import { allBooks, booksLabel, rankByMatch, OLD_TESTAMENT, NEW_TESTAMENT } from '../data/searchFilters'
   import Empty from '../ui/Empty.svelte'
   import { db } from '../db/client.svelte'
   import { nav } from '../nav.svelte'
@@ -22,15 +25,13 @@
   let { query: initial = '' }: { query?: string } = $props()
   let query = $state(initial)
   type Source = 'bible' | 'mine' | 'study'
-  type Scope = 'all' | 'old' | 'new' | 'book'
   let source = $state<Source>('bible')
-  let scope = $state<Scope>('all')
   let field: HTMLInputElement
 
   type Results =
     | { kind: 'idle' }
     | { kind: 'loading' }
-    | { kind: 'bible'; hits: { verse: Verse; inCurrent: boolean; otherId: number | null }[]; highlight: string[]; shown: string[]; lexicon: LexiconHit[] }
+    | { kind: 'bible'; hits: { verse: Verse; inCurrent: boolean; otherId: number | null }[]; highlight: string[]; shown: string[]; lexicon: LexiconHit[]; exact?: boolean }
     | { kind: 'mine'; passages: PassageWithTags[]; tags: Tag[] }
     | { kind: 'study'; notes: StudyNote[]; articles: Article[] }
   let results = $state<Results>({ kind: 'idle' })
@@ -50,15 +51,41 @@
   })
 
   const book = reader.current.book
-  const scopeName = (s: Scope) => (s === 'all' ? 'All Books' : s === 'old' ? 'Old Testament' : s === 'new' ? 'New Testament' : getBook(book).name)
-  /** A segment's label: a quarter of the bar fits "Romans" but not "1 Thessalonians". */
-  const scopeLabel = (s: Scope) => (s === 'all' ? 'All' : s === 'old' ? 'OT' : s === 'new' ? 'NT' : getBook(book).name.length <= 9 ? getBook(book).name : getBook(book).short)
+  const filters = $derived(search.filters)
+  /** The one translation searched, if it's still installed. */
+  const only = $derived((reader.translations ?? []).find((t) => t.id === filters.only) ?? null)
+
+  const bookItems = $derived.by<MenuItem[]>(() => {
+    const f = filters
+    const pick = (from: number, to: number) => () => { search.filters = { ...f, from, to } }
+    return [
+      { label: 'All books', checked: allBooks(f), run: pick(1, 999) },
+      { label: OLD_TESTAMENT.name, checked: f.from === 1 && f.to === 39, run: pick(1, 39) },
+      { label: NEW_TESTAMENT.name, checked: f.from === 40 && f.to === 66, run: pick(40, 66) },
+      { label: getBook(book).name, checked: f.from === book && f.to === book, run: pick(book, book) },
+      {
+        label: 'Choose books…',
+        run: () => {
+          field?.blur()
+          nav.open({ kind: 'books', chosen: allBooks(f) ? null : { from: f.from, to: f.to }, ondone: (r) => { search.filters = { ...search.filters, ...r } } })
+        },
+      },
+    ]
+  })
+  const translationItems = $derived<MenuItem[]>([
+    { label: 'All translations', checked: only == null, run: () => { search.filters = { ...filters, only: null } } },
+    ...(reader.translations ?? []).map((t) => ({ label: t.abbreviation, checked: only?.id === t.id, run: () => { search.filters = { ...filters, only: t.id } } })),
+  ])
+  const sortItems = $derived<MenuItem[]>([
+    { label: 'Bible order', checked: filters.sort === 'bible', run: () => { search.filters = { ...filters, sort: 'bible' } } },
+    { label: 'Best match', checked: filters.sort === 'best', run: () => { search.filters = { ...filters, sort: 'best' } } },
+  ])
   const abbreviations = $derived(new Map((reader.translations ?? []).map((t) => [t.id, t.abbreviation])))
 
   let timer: ReturnType<typeof setTimeout> | undefined
   $effect(() => {
     const q = query.trim()
-    const [src, sc, t] = [source, scope, reader.translation]
+    const [src, f, t, o] = [source, filters, reader.translation, only]
     clearTimeout(timer)
     if (!q || !t) {
       results = { kind: 'idle' }
@@ -74,19 +101,20 @@
       show({ kind: 'loading' })
       if (src === 'mine') return show({ kind: 'mine', ...(await db.searchMine(q)) })
       if (src === 'study') return show({ kind: 'study', ...(await db.searchStudy(q)) })
-      const words = await vocabulary()
-      const fts = buildQuery(q, (w, prefix) => (words.has(w, prefix) ? [] : words.similar(w, prefix)))
+      const words = f.exact ? null : await vocabulary()
+      const fts = buildQuery(q, (w, prefix) => (!words || words.has(w, prefix) ? [] : words.similar(w, prefix)), f.exact)
       const lexiconPromise = couldLookupOriginal(q) ? original.searchLexicon(q).catch(() => []) : Promise.resolve<LexiconHit[]>([])
       if (!fts) {
         const lexicon = await lexiconPromise
         return show(lexicon.length ? { kind: 'bible', hits: [], highlight: [], shown: [], lexicon } : { kind: 'idle' })
       }
-      const [from, to] = sc === 'old' ? [1, 39] : sc === 'new' ? [40, 66] : sc === 'book' ? [book, book] : [1, 999]
-      const [hits, lexicon] = await Promise.all([
-        db.search(t.id, fts.match, from, to, 1000).catch(() => []),
+      const [found, lexicon] = await Promise.all([
+        db.search(o?.id ?? t.id, fts.match, f.from, f.to, 1000, o?.id ?? null).catch(() => []),
         lexiconPromise,
       ])
-      show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown, lexicon })
+      const typed = new Set(fts.typed)
+      const hits = f.sort === 'best' ? rankByMatch(found, (h) => h.verse.text, fts.typed, fts.highlight.filter((w) => !typed.has(w))) : found
+      show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown, lexicon, exact: f.exact })
     }, 220)
   })
   let searchId = 0
@@ -94,13 +122,14 @@
   const terms = $derived(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
 
   /** The text with words matching a term in bold; `anywhere` also matches inside words, as Study search does. */
-  function emphasise(text: string, words: string[], anywhere = false) {
+  /** `whole`: an exact search bolds whole words only, as it matched them. */
+  function emphasise(text: string, words: string[], anywhere = false, whole = false) {
     const out: { t: string; b: boolean }[] = []
     let at = 0
     for (const m of text.matchAll(/[\p{L}\p{N}’']+/gu)) {
       // Folded like the index (accents dropped), so an accented word the search matched is bolded too.
       const w = fold(m[0])
-      const hit = words.some((x) => (anywhere ? w.includes(x) : w.startsWith(x)))
+      const hit = words.some((x) => (whole ? w === x : anywhere ? w.includes(x) : w.startsWith(x)))
       if (m.index! > at) out.push({ t: text.slice(at, m.index), b: false })
       out.push({ t: m[0], b: hit })
       at = m.index! + m[0].length
@@ -158,7 +187,7 @@
           enterkeyhint="search"
           autocomplete="off"
           autocapitalize="off"
-          placeholder={source === 'bible' ? `Search ${(reader.translations ?? []).map((t) => t.abbreviation).join(' and ')}` : source === 'mine' ? 'Search your notes and topics' : 'Search the study notes'}
+          placeholder={source === 'bible' ? `Search ${only ? only.abbreviation : (reader.translations ?? []).map((t) => t.abbreviation).join(' and ')}` : source === 'mine' ? 'Search your notes and topics' : 'Search the study notes'}
           onkeydown={(e) => e.key === 'Enter' && field.blur()}
         />
         {#if query}<button class="clear" aria-label="Clear" onclick={() => (query = '')}><X size={14} strokeWidth={3} /></button>{/if}
@@ -168,7 +197,22 @@
     <div class="controls">
       <Segmented options={(reader.hasStudy ? ['bible', 'mine', 'study'] : ['bible', 'mine']) as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
       {#if source === 'bible'}
-        <Segmented options={['all', 'old', 'new', 'book'] as Scope[]} value={scope} label={scopeLabel} name={scopeName} onchange={(s) => (scope = s)} />
+        <div class="filters" role="group" aria-label="Search filters">
+          <Menu align="left" label="Books to search" header="Search in" items={bookItems}>
+            <span class="chip" class:on={!allBooks(filters)}><span>{booksLabel(filters.from, filters.to)}</span><ChevronDown size={14} strokeWidth={2.4} /></span>
+          </Menu>
+          {#if (reader.translations ?? []).length > 1}
+            <Menu align="left" label="Translation to search" header="Search in" items={translationItems}>
+              <span class="chip" class:on={only != null}><span>{only?.abbreviation ?? 'Translation'}</span><ChevronDown size={14} strokeWidth={2.4} /></span>
+            </Menu>
+          {/if}
+          <Menu align="left" label="Sort results" header="Sort by" items={sortItems}>
+            <span class="chip" class:on={filters.sort === 'best'}><span>{filters.sort === 'best' ? 'Best match' : 'Sort'}</span><ChevronDown size={14} strokeWidth={2.4} /></span>
+          </Menu>
+          <button class="chip toggle" class:on={filters.exact} aria-pressed={filters.exact} onclick={() => { search.filters = { ...filters, exact: !filters.exact } }}>
+            {#if filters.exact}<Check size={14} strokeWidth={2.6} />{/if}<span>Exact</span>
+          </button>
+        </div>
       {/if}
     </div>
   </header>
@@ -210,7 +254,6 @@
             <span>
               {[
                 r.hits.length >= 1000 ? '1,000+ verses' : `${r.hits.length} verse${r.hits.length === 1 ? '' : 's'}`,
-                scope !== 'all' ? `in ${scopeName(scope)}` : '',
                 allOther ? `matched in ${others[0]}` : '',
                 r.shown.length ? `also searched ${r.shown.join(', ')}` : '',
               ].filter(Boolean).join(' · ')}
@@ -219,7 +262,7 @@
           {#each r.hits as h (h.verse.id)}
             <button class="hit row-press" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
               <span class="ref">{chapterName(h.verse.book)} {h.verse.chapter}:{h.verse.verse}{#if !h.inCurrent && !allOther}<span class="other"> · matched in {abbreviations.get(h.otherId ?? 0)}</span>{/if}</span>
-              <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
+              <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight, false, r.exact) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
             </button>
           {/each}
         {/if}
@@ -280,6 +323,34 @@
   .searchbar input::-webkit-search-cancel-button { display: none; }
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .controls { display: flex; flex-direction: column; gap: 10px; padding: 10px 16px 12px; }
+  /* One row of chips, scrolling sideways (edge to edge) when it doesn't fit; never a second row. */
+  .filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 -16px;
+    padding: 0 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    --ink: var(--tint);
+  }
+  .filters::-webkit-scrollbar { display: none; }
+  :global([data-theme='dark']) .filters { --ink: color-mix(in srgb, var(--tint) 65%, white); }
+  .filters :global(.anchor) { min-width: 0; min-height: 36px; flex: none; color: inherit; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    background: var(--fill-2);
+    color: var(--label);
+    font: 500 14px/18px var(--font-ui);
+    white-space: nowrap;
+  }
+  .chip.on { background: color-mix(in srgb, var(--tint) 16%, transparent); color: var(--ink); }
   .results { flex: 1; padding-bottom: calc(var(--safe-bottom) + 24px); }
   .summary { font: var(--t-footnote); color: var(--label-2); margin: 12px 20px 2px; }
   .hit { position: relative; display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; padding: 12px 20px; }

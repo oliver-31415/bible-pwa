@@ -8,6 +8,7 @@
   import AnnotateSheet from './AnnotateSheet.svelte'
   import ReadingSheet from './ReadingSheet.svelte'
   import OriginalSheet from './OriginalSheet.svelte'
+  import BooksSheet from './BooksSheet.svelte'
 
   // Only the sheet that asked: a sheet opened while the last one was still closing must stay open.
   const closer = (s: unknown) => () => {
@@ -26,6 +27,7 @@
     {:else if s.kind === 'annotate'}<AnnotateSheet request={s} onclose={close} />
     {:else if s.kind === 'reading'}<ReadingSheet onclose={close} />
     {:else if s.kind === 'original'}<OriginalSheet request={s} onclose={close} />
+    {:else if s.kind === 'books'}<BooksSheet request={s} onclose={close} />
     {/if}
   {/key}
 {/if}
