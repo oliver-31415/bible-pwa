@@ -12,6 +12,7 @@
   import { reader } from '../reader.svelte'
   import { settings, tagColor, TAG_COLORS } from '../settings.svelte'
   import { reference } from '../labels'
+  import { seedNoteText } from '../original/study'
   import type { PassageWithTags, Tag, Verse } from '../types'
 
   let { request, onclose }: { request: Extract<SheetRequest, { kind: 'annotate' }>; onclose: () => void } = $props()
@@ -38,17 +39,17 @@
       const around = (await db.overlapping(r.book, r.chapter, r.start, r.end)).filter((x) => x.passage.verseStart <= r.start && x.passage.verseEnd >= r.end)
       if (around.length === 1) p = around[0]
     }
-    await show(p, r.start, r.end)
+    await show(p, r.start, r.end, r.seed)
     loaded = true
   })
 
   /** Shows a passage (or a new note on start–end), with the other passages over the same verses. */
-  async function show(p: PassageWithTags | null, s: number, e: number) {
+  async function show(p: PassageWithTags | null, s: number, e: number, seed?: string) {
     passage = p
     start = p?.passage.verseStart ?? s
     end = p?.passage.verseEnd ?? e
     chosen = new Set(p?.tags.map((t) => t.id) ?? [])
-    note = p?.passage.note ?? ''
+    note = seed ? seedNoteText(p?.passage.note ?? '', seed) : (p?.passage.note ?? '')
     const [v, o] = await Promise.all([
       reader.translation ? db.range(reader.translation.id, r.book, r.chapter, start, end) : [],
       db.overlapping(r.book, r.chapter, start, end),

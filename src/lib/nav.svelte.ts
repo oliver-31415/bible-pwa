@@ -10,18 +10,38 @@ export type Screen =
   | { kind: 'topic'; tagId: number }
   | { kind: 'search'; query?: string }
   | { kind: 'settings' }
-  | { kind: 'atlas'; book?: number; chapter?: number; place?: string }
+  | { kind: 'atlas'; book?: number; chapter?: number; place?: string; places?: string[]; title?: string }
+
+export interface OriginalUsesState {
+  strongs: string[]
+  lemma: string
+  translit: string
+  gloss: string
+  bookFilter: number | null
+  renderingFilter: string | null
+  scrollTop: number
+  shown: number
+  picked?: string | null
+}
+
+export interface NoteDraft {
+  book: number
+  chapter: number
+  start: number
+  end: number
+  seed?: string
+}
 
 export type SheetRequest =
   | { kind: 'navigator' }
   | { kind: 'study'; ref: { book: number; chapter: number } | null; start: number; end: number; place?: StudyPlace }
   | { kind: 'compare'; book: number; chapter: number; start: number; end: number }
-  | { kind: 'annotate'; book: number; chapter: number; start: number; end: number; passageId?: number; focusNote?: boolean }
+  | { kind: 'annotate'; book: number; chapter: number; start: number; end: number; passageId?: number; focusNote?: boolean; seed?: string }
   | { kind: 'reading' }
   | { kind: 'import'; file: File }
   | { kind: 'addVerse'; tagId: number }
   | { kind: 'topicEdit'; tagId?: number }
-  | { kind: 'original'; book: number; chapter: number; span: import('./original/match').WordSpan }
+  | { kind: 'original'; book?: number; chapter?: number; span?: import('./original/match').WordSpan; strongs?: string[]; uses?: OriginalUsesState }
 
 /** Where someone was in the study sheet when they followed a link out of it, so swiping back returns there. */
 export interface StudyPlace {
@@ -50,6 +70,8 @@ class Nav {
   trail = $state<SheetRequest[]>([])
   /** The verse the open study sheet has stepped to with its arrows; the reader keeps it selected and in view. */
   studyVerse = $state<number | null>(null)
+  /** Pending in-place note draft requested from a sheet (e.g. "Add to note" in the word card). */
+  noteDraft = $state<NoteDraft | null>(null)
 
   /** The title a screen shows, which the next screen's Back button repeats, as UINavigationController does. */
   titles = $state<Record<number, string>>({})

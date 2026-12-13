@@ -2,26 +2,39 @@
   // Selected words or whole verses in the original, as an interlinear: each Hebrew, Aramaic or Greek word with how it
   // sounds and what it means underneath, in the original's own order (right to left for Hebrew), then the verse in
   // the translation being read. Tapping a word opens it: its dictionary form, grammar, the lexicon's entry, how the
-  // BSB translates it, and every verse it's used in. The words the selection translates are tinted and the first is
-  // open to begin with. The ESV's own tagging says exactly which word each of its words translates; for other
-  // translations the likely ones are found from glosses and renderings. A port of the Android OriginalWordsSheet.
+  // BSB translates it, Copy / Add to note, and every verse it's used in (filterable by book and BSB rendering).
+  // Also opens directly in word mode (from Search) straight onto the Every-use list with the lexicon entry above it.
   import { onDestroy, onMount, tick } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { ChevronLeft, X, TextSearch } from '@lucide/svelte'
+  import { ChevronDown, ChevronLeft, X, TextSearch } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
+  import Menu, { type MenuItem } from '../ui/Menu.svelte'
   import { db } from '../db/client.svelte'
+  import { nav, type OriginalUsesState, type SheetRequest } from '../nav.svelte'
   import { reader } from '../reader.svelte'
+  import { settings } from '../settings.svelte'
+  import { primeKeyboard } from '../keyboard'
   import { reference } from '../labels'
   import { sanitize } from '../rich'
   import { getBook } from '../data/books'
   import { original, ensureOriginal, download } from '../original/client.svelte'
   import { englishWords, esvWords, isAramaic, likely, plainGloss, stem, stopWords, within } from '../original/match'
+  import {
+    filterableRenderings,
+    formatWordNote,
+    groupGloss,
+    markedNever,
+    matchesRendering,
+    mergeRenderings,
+  } from '../original/study'
   import type { Entry, Use, Word } from '../original/worker'
-  import type { SheetRequest } from '../nav.svelte'
 
   let { request, onclose }: { request: Extract<SheetRequest, { kind: 'original' }>; onclose: () => void } = $props()
   const r = request
-  const hebrew = r.book <= 39
+  const wordMode = !r.span
+  const hebrew = wordMode
+    ? ((r.uses?.strongs[0] ?? r.strongs?.[0] ?? '').startsWith('H'))
+    : (r.book ?? 0) <= 39
   const font = hebrew ? "'Ezra SIL', serif" : "'Gentium Plus', serif"
   const t = reader.translation
   const esv = t?.abbreviation.toUpperCase() === 'ESV'
@@ -38,17 +51,26 @@
     /** The part of `text` selected, or null when the whole verse is. */
     selected: [number, number] | null
   }
+  interface UsesView {
+    strongs: string[]
+    lemma: string
+    translit: string
+    gloss: string
+    /** First sense's definition, shown above the list in word mode only. */
+    definition?: string
+  }
   type Load =
     | { kind: 'loading' }
     | { kind: 'unavailable'; why: string }
+    | { kind: 'word' }
     | { kind: 'ready'; verses: VerseOriginal[]; lexicon: Record<string, Entry>; morph: Record<string, string>; renderings: Record<string, [string, number][]> }
 
   let load = $state<Load>({ kind: 'loading' })
   /** The open word, as `verse:n`: unset to begin with, when it's the first the selection translates. */
   let picked = $state<string | null>(null)
   let chosen = $state(false)
-  /** A word whose every use is being listed. */
-  let uses = $state<Word | null>(null)
+  /** Active Every-use view (from a word card, Search word mode, or a trail breadcrumb return). */
+  let uses = $state<UsesView | null>(null)
   let scroller = $state<HTMLDivElement>()
   let sheet = $state<Sheet>()
 
@@ -59,15 +81,50 @@
     try {
       await ensureOriginal()
       if (!alive) return
+      if (wordMode) {
+        const keys = [...new Set(r.uses?.strongs ?? r.strongs ?? [])].sort()
+        if (!keys.length) {
+          load = { kind: 'unavailable', why: 'The original word isn’t available.' }
+          return
+        }
+        const [lexicon, renderings] = await Promise.all([original.lexicon(keys), original.renderings(keys)])
+        if (!alive) return
+        const first = lexicon[keys[0]]
+        const glosses = keys.map((k) => lexicon[k]?.gloss ?? '').filter(Boolean)
+        const view: UsesView = {
+          strongs: keys,
+          lemma: r.uses?.lemma || first?.lemma || keys[0],
+          translit: (r.uses?.translit || first?.translit || '').replace(/\./g, ''),
+          gloss: r.uses?.gloss || groupGloss(glosses),
+          definition: first?.definition || '',
+        }
+        load = { kind: 'word' }
+        await openUses(view, mergeRenderings(renderings, keys), glosses, r.uses)
+        return
+      }
       const built = await build()
-      if (alive) load = built
+      if (!alive) return
+      load = built
+      if (built.kind === 'ready' && r.uses) {
+        if (r.uses.picked !== undefined) {
+          picked = r.uses.picked
+          chosen = true
+        }
+        const glosses = r.uses.strongs.map((k) => built.lexicon[k]?.gloss ?? '').filter(Boolean)
+        await openUses(
+          { strongs: r.uses.strongs, lemma: r.uses.lemma, translit: r.uses.translit, gloss: r.uses.gloss },
+          mergeRenderings(built.renderings, r.uses.strongs),
+          glosses,
+          r.uses,
+        )
+      }
     } catch (e) {
       if (alive) load = { kind: 'unavailable', why: e instanceof Error ? e.message : 'The original words couldn’t be opened.' }
     }
   })
 
   async function build(): Promise<Load> {
-    if (!t) return { kind: 'unavailable', why: 'There’s no Bible open.' }
+    if (!t || r.book == null || r.chapter == null || !r.span) return { kind: 'unavailable', why: 'There’s no Bible open.' }
     const texts = await db.range(t.id, r.book, r.chapter, r.span.startVerse, r.span.endVerse)
     const wordsBy = await original.words(r.book, r.chapter, texts.map((v) => v.verse))
     // One lookup for all the words of every verse, used to match and to show them.
@@ -147,86 +204,271 @@
   const language = (v: VerseOriginal) => (!hebrew ? 'Greek' : isAramaic(v.words) ? 'Aramaic' : 'Hebrew')
   const selecting = $derived(load.kind === 'ready' && load.verses.some((v) => v.selected))
 
+  async function copyWord(w: Word, e?: Entry) {
+    const text = formatWordNote(w, e)
+    try {
+      await navigator.clipboard.writeText(text)
+      nav.say('Copied')
+    } catch {
+      nav.say('Couldn’t copy')
+    }
+  }
+
+  function addWordToNote(verse: number, w: Word, e?: Entry) {
+    if (r.book == null || r.chapter == null) return
+    const text = formatWordNote(w, e)
+    primeKeyboard()
+    nav.close()
+    if (reader.current.book !== r.book || reader.current.chapter !== r.chapter) {
+      reader.jumpTo(r.book, r.chapter, verse, false)
+    }
+    if (settings.value.marginNotes) {
+      nav.noteDraft = { book: r.book, chapter: r.chapter, start: verse, end: verse, seed: text }
+    } else {
+      nav.open({ kind: 'annotate', book: r.book, chapter: r.chapter, start: verse, end: verse, focusNote: true, seed: text })
+    }
+  }
+
   // --- every use ---
   const PAGE = 40
   let useList = $state<Use[] | null>(null)
   let useTexts = $state<Record<string, string | null>>({})
   let useMarks = $state<Record<string, [number, number][]>>({})
-  let asked = new Set<number>()
+  let useRenderings = $state<[string, number][]>([])
+  let useGlosses = $state<string[]>([])
+  let askedKeys = new Set<string>()
   /** Rows on the page so far: a common word is in thousands of verses, so more come as the list nears its end. */
   let shown = $state(PAGE * 2)
+  /** Filters active on the Every-use list. */
+  let bookFilter = $state<number | null>(null)
+  let renderingFilter = $state<string | null>(null)
+  let allTextsLoaded = $state(false)
+  let loadingAll = $state(false)
   /** Counts each list opened, so an answer for one left behind (Back, then the same word again) is dropped. */
   let generation = 0
-  const markedNever = new Set(['not', 'must', 'no', 'nor', 'all', 'one', 'out', 'up', 'who', 'what'])
   const keyOf = (u: { book: number; chapter: number; verse: number }) => `${u.book}:${u.chapter}:${u.verse}`
 
-  async function showUses(w: Word) {
+  async function openUses(
+    view: UsesView,
+    renderings: [string, number][],
+    glosses: string[],
+    restore?: OriginalUsesState,
+  ) {
     const g = ++generation
-    uses = w
+    uses = view
+    useRenderings = renderings
+    useGlosses = glosses
     useList = null
     useTexts = {}
     useMarks = {}
-    asked = new Set()
-    shown = PAGE * 2
-    scroller?.scrollTo({ top: 0 })
-    const list = await original.uses(w.strong)
-    if (g === generation) useList = list
+    askedKeys = new Set()
+    bookFilter = restore?.bookFilter ?? null
+    renderingFilter = restore?.renderingFilter ?? null
+    allTextsLoaded = false
+    loadingAll = false
+    shown = restore?.shown ?? PAGE * 2
+    wordFullEntry = false
+    wordLongEntry = false
+    if (!restore) scroller?.scrollTo({ top: 0 })
+    const list = await original.uses(view.strongs)
+    if (g !== generation || !alive) return
+    useList = list
+    if (renderingFilter != null) {
+      await loadAllUses(g)
+      if (g !== generation || !alive) return
+    }
+    if (restore && restore.scrollTop > 0) {
+      await tick()
+      await new Promise(requestAnimationFrame)
+      if (g === generation && alive && scroller) scroller.scrollTop = restore.scrollTop
+    }
   }
+
+  function showUses(w: Word) {
+    if (load.kind !== 'ready') return
+    const e = load.lexicon[w.strong]
+    const strongs = [w.strong]
+    openUses(
+      {
+        strongs,
+        lemma: e?.lemma || w.text,
+        translit: (e?.translit || w.translit).replace(/\./g, ''),
+        gloss: e?.gloss || '',
+      },
+      mergeRenderings(load.renderings, strongs),
+      e?.gloss ? [e.gloss] : [],
+    )
+  }
+
   function closeUses() {
     generation++
+    if (wordMode) {
+      if (sheet) sheet.dismiss()
+      else onclose()
+      return
+    }
     uses = null
+    bookFilter = null
+    renderingFilter = null
+    loadingAll = false
   }
 
   /** How the word is usually put into English, for finding it in a translation without the ESV's tagging. */
-  function englishStems(w: Word, entry: Entry | undefined, renderings: [string, number][]) {
+  function englishStems(glosses: string[], renderings: [string, number][]) {
     const total = Math.max(renderings.reduce((a, x) => a + x[1], 0), 1)
-    const phrases = [...renderings.filter((x) => x[1] * 50 >= total).map((x) => x[0]), ...(entry?.gloss ? [entry.gloss] : [])]
+    const phrases = [...renderings.filter((x) => x[1] * 50 >= total).map((x) => x[0]), ...glosses]
     return new Set(
       phrases.flatMap((p) => [...p.matchAll(/\p{L}+/gu)].map((m) => m[0].toLowerCase()))
         .filter((x) => !stopWords.has(x) && !markedNever.has(x)).map(stem).filter((x) => x.length > 2),
     )
   }
 
-  /** Verses are read a page at a time, a little ahead of the list, and kept. */
-  async function want(page: number) {
-    const list = useList
-    const w = uses
-    const g = generation
-    if (!list || !w || !t || page < 0 || page * PAGE >= list.length || asked.has(page)) return
-    asked.add(page)
-    const ready = load.kind === 'ready' ? load : null
-    const stems = englishStems(w, ready?.lexicon[w.strong], ready?.renderings[w.strong] ?? [])
-    const slice = list.slice(page * PAGE, (page + 1) * PAGE)
+  /** Reads verse texts and highlights for any verses in `slice` not yet requested. */
+  async function wantVerses(slice: Use[], g = generation) {
+    const view = uses
+    if (!view || !t || !slice.length) return
+    const needed = slice.filter((u) => {
+      const k = keyOf(u)
+      if (askedKeys.has(k)) return false
+      askedKeys.add(k)
+      return true
+    })
+    if (!needed.length) return
+    const strongSet = new Set(view.strongs)
+    const stems = esv ? null : englishStems(useGlosses, useRenderings)
     const groups = new Map<string, Use[]>()
-    for (const u of slice) groups.set(`${u.book}:${u.chapter}`, [...(groups.get(`${u.book}:${u.chapter}`) ?? []), u])
+    for (const u of needed) {
+      const ck = `${u.book}:${u.chapter}`
+      const arr = groups.get(ck)
+      if (arr) arr.push(u)
+      else groups.set(ck, [u])
+    }
     const texts: Record<string, string | null> = {}
     const marks: Record<string, [number, number][]> = {}
-    await Promise.all([...groups.values()].map(async (g) => {
-      const verses = await db.range(t.id, g[0].book, g[0].chapter, Math.min(...g.map((u) => u.verse)), Math.max(...g.map((u) => u.verse)))
+    await Promise.all([...groups.values()].map(async (group) => {
+      const verses = await db.range(t.id, group[0].book, group[0].chapter, Math.min(...group.map((u) => u.verse)), Math.max(...group.map((u) => u.verse)))
       const by = new Map(verses.map((v) => [v.verse, v.text]))
-      await Promise.all(g.map(async (u) => {
+      await Promise.all(group.map(async (u) => {
         const text = by.get(u.verse)
         const k = keyOf(u)
         if (text == null) return void (texts[k] = null)
         texts[k] = text.replace(/\n/g, ' ')
         if (esv) {
           const tags = await original.esv(u.book, u.chapter, u.verse)
-          marks[k] = esvWords(text).filter((_, i) => tags[i + 1]?.includes(w.strong))
+          marks[k] = esvWords(text).filter((_, i) => tags[i + 1]?.some((s) => strongSet.has(s)))
         } else {
-          marks[k] = [...text.matchAll(/\p{L}+/gu)].filter((m) => stems.has(stem(m[0]))).map((m) => [m.index!, m.index! + m[0].length])
+          marks[k] = [...text.matchAll(/\p{L}+/gu)].filter((m) => stems!.has(stem(m[0]))).map((m) => [m.index!, m.index! + m[0].length])
         }
       }))
     }))
-    if (g !== generation) return
+    if (g !== generation || !alive) return
     useTexts = { ...useTexts, ...texts }
     useMarks = { ...useMarks, ...marks }
   }
 
-  // The rows on the page have their verses read; one marker at the end brings the next rows as it nears the screen.
-  $effect(() => {
-    if (!useList) return
-    for (let p = 0; p * PAGE < Math.min(shown, useList.length); p++) want(p)
+  /** Loads every listed verse's text (in pages) the first time the Translated filter is used. */
+  async function loadAllUses(g = generation) {
+    const list = useList
+    if (!list || allTextsLoaded || loadingAll) return
+    loadingAll = true
+    try {
+      for (let i = 0; i < list.length; i += PAGE) {
+        if (g !== generation || !alive) return
+        await wantVerses(list.slice(i, i + PAGE), g)
+      }
+      if (g === generation && alive) allTextsLoaded = true
+    } finally {
+      if (g === generation && alive) loadingAll = false
+    }
+  }
+
+  const perBookAll = $derived.by(() => {
+    const m = new Map<number, number>()
+    for (const u of useList ?? []) m.set(u.book, (m.get(u.book) ?? 0) + 1)
+    return m
   })
+
+  const qualifyingRenderings = $derived(useList ? filterableRenderings(useRenderings, useList.length) : [])
+
+  const filteredList = $derived.by<Use[] | null>(() => {
+    if (!useList) return null
+    let list = useList
+    if (bookFilter != null) list = list.filter((u) => u.book === bookFilter)
+    if (renderingFilter != null) {
+      if (!allTextsLoaded) return []
+      const target = renderingFilter
+      list = list.filter((u) => {
+        const k = keyOf(u)
+        return matchesRendering(useTexts[k] ?? null, useMarks[k], esv, target)
+      })
+    }
+    return list
+  })
+
+  const perBook = $derived.by(() => {
+    const m = new Map<number, number>()
+    for (const u of filteredList ?? []) m.set(u.book, (m.get(u.book) ?? 0) + 1)
+    return m
+  })
+
+  const isFiltered = $derived(bookFilter != null || renderingFilter != null)
+
+  function setBookFilter(b: number | null) {
+    bookFilter = b
+    shown = PAGE * 2
+    scroller?.scrollTo({ top: 0 })
+  }
+
+  function setRenderingFilter(eng: string | null) {
+    renderingFilter = eng
+    shown = PAGE * 2
+    scroller?.scrollTo({ top: 0 })
+    if (eng != null && !allTextsLoaded) loadAllUses(generation)
+  }
+
+  const bookMenuItems = $derived.by<MenuItem[]>(() => {
+    const items: MenuItem[] = [
+      { label: 'All books', checked: bookFilter === null, run: () => setBookFilter(null) },
+    ]
+    const fromBook = !wordMode && r.book && perBookAll.has(r.book) ? r.book : null
+    if (fromBook != null) {
+      items.push({
+        label: `This book (${getBook(fromBook).name}) · ${perBookAll.get(fromBook)}`,
+        checked: bookFilter === fromBook,
+        run: () => setBookFilter(fromBook),
+      })
+    }
+    for (const [b, n] of perBookAll) {
+      if (b === fromBook) continue
+      items.push({
+        label: `${getBook(b).name} · ${n}`,
+        checked: bookFilter === b,
+        run: () => setBookFilter(b),
+      })
+    }
+    return items
+  })
+
+  const translatedMenuItems = $derived.by<MenuItem[]>(() => [
+    { label: 'Any', checked: renderingFilter === null, run: () => setRenderingFilter(null) },
+    ...qualifyingRenderings.map(([eng, count]) => ({
+      label: `${eng} · ${count}`,
+      checked: renderingFilter === eng,
+      run: () => setRenderingFilter(eng),
+    })),
+  ])
+
+  const showFilters = $derived(!!uses && !!useList && (perBookAll.size >= 2 || qualifyingRenderings.length >= 2))
+
+  // The visible rows have their verses read; one marker at the end brings the next rows as it nears the screen.
+  $effect(() => {
+    if (!filteredList || loadingAll) return
+    const visible = filteredList.slice(0, shown)
+    for (let i = 0; i < visible.length; i += PAGE) {
+      wantVerses(visible.slice(i, i + PAGE))
+    }
+  })
+
   let end = $state<HTMLElement>()
   $effect(() => {
     const el = end
@@ -238,16 +480,23 @@
     return () => observer.disconnect()
   })
 
-  const perBook = $derived.by(() => {
-    const m = new Map<number, number>()
-    for (const u of useList ?? []) m.set(u.book, (m.get(u.book) ?? 0) + 1)
-    return m
-  })
   function timesIn(list: Use[]) {
     const times = list.reduce((a, u) => a + u.times, 0)
     const verses = list.length
     return times === verses ? `${times} ${times === 1 ? 'verse' : 'verses'}` : `${times} times in ${verses} verses`
   }
+
+  const usesSubtitle = $derived.by(() => {
+    if (!uses) return ''
+    if (!useList) return uses.gloss
+    if (isFiltered && !loadingAll && filteredList) {
+      const total = useList.length
+      const countText = `${filteredList.length} of ${total} ${total === 1 ? 'verse' : 'verses'}`
+      return [uses.gloss, countText].filter(Boolean).join(' · ')
+    }
+    return [uses.gloss, timesIn(useList)].filter(Boolean).join(' · ')
+  })
+
   /** Text split around marked ranges, for marking without HTML. */
   function pieces(text: string, ranges: [number, number][]) {
     const out: { text: string; on: boolean }[] = []
@@ -263,12 +512,27 @@
   }
 
   function openUse(u: Use) {
-    reader.jumpTo(u.book, u.chapter, u.verse)
-    if (sheet) sheet.dismiss()
+    if (uses) {
+      const state: OriginalUsesState = {
+        strongs: uses.strongs,
+        lemma: uses.lemma,
+        translit: uses.translit,
+        gloss: uses.gloss,
+        bookFilter,
+        renderingFilter,
+        scrollTop: scroller?.scrollTop ?? 0,
+        shown,
+        picked: wordMode ? undefined : open,
+      }
+      nav.trail = [...nav.trail, { ...r, uses: state }]
+    }
+    reader.jumpTo(u.book, u.chapter, u.verse, false)
+    if (nav.stack.length > 1) nav.home()
+    else if (sheet) sheet.dismiss()
     else onclose()
   }
 
-  // A long dictionary entry starts short, with a way to the rest.
+  // A long dictionary entry starts short, with a way to the rest (word card: 5 lines; word mode: 3 lines).
   let fullEntry = $state(false)
   let longEntry = $state(false)
   $effect(() => {
@@ -276,10 +540,19 @@
     fullEntry = false
     longEntry = false
   })
-  /** Whether the entry runs past its five lines, checked again when the sheet turns or the font arrives. */
   function measure(el: HTMLElement) {
     const check = () => (longEntry = fullEntry || el.scrollHeight > el.clientHeight + 1)
-    const ro = new ResizeObserver(check)
+    const ro = new ResizeObserver(() => requestAnimationFrame(check))
+    ro.observe(el)
+    requestAnimationFrame(check)
+    return { destroy: () => ro.disconnect() }
+  }
+
+  let wordFullEntry = $state(false)
+  let wordLongEntry = $state(false)
+  function measureWord(el: HTMLElement) {
+    const check = () => (wordLongEntry = wordFullEntry || el.scrollHeight > el.clientHeight + 1)
+    const ro = new ResizeObserver(() => requestAnimationFrame(check))
     ro.observe(el)
     requestAnimationFrame(check)
     return { destroy: () => ro.disconnect() }
@@ -288,28 +561,65 @@
 
 <Sheet bind:this={sheet} {onclose} keepHeight bind:scroller>
   {#snippet header()}
-    {#if uses && load.kind === 'ready'}
-      {@const e = load.lexicon[uses.strong]}
+    {#if uses}
       <div class="uses-head">
-        <button class="back pressable" aria-label="Back to the words" onclick={closeUses}><ChevronLeft size={26} strokeWidth={2.2} /></button>
+        <button class="back pressable" aria-label={wordMode ? 'Close' : 'Back to the words'} onclick={closeUses}>{#if wordMode}<X size={24} strokeWidth={2.2} />{:else}<ChevronLeft size={26} strokeWidth={2.2} />{/if}</button>
         <div>
-          <h2 id="original-title" dir="ltr"><span style:font-family={font} {lang}>{e?.lemma || uses.text}</span> <i>{(e?.translit || uses.translit).replace(/\./g, '')}</i></h2>
-          <p class="sub">{[e?.gloss, useList ? timesIn(useList) : null].filter(Boolean).join(' · ')}</p>
+          <h2 id="original-title" dir="ltr"><span style:font-family={font} {lang}>{uses.lemma}</span>{#if uses.translit}{' '}<i>{uses.translit}</i>{/if}</h2>
+          <p class="sub">{usesSubtitle}</p>
         </div>
       </div>
-    {:else}
+      {#if showFilters}
+        <div class="filters" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
+          {#if perBookAll.size >= 2}
+            <Menu align="left" label="Filter by book" items={bookMenuItems}>
+              <span class="chip" class:on={bookFilter != null}>
+                <span>{bookFilter != null ? getBook(bookFilter).name : 'All books'}</span>
+                <ChevronDown size={14} strokeWidth={2.4} />
+              </span>
+            </Menu>
+          {/if}
+          {#if qualifyingRenderings.length >= 2}
+            <Menu align="left" label="Filter by translation" header="As the BSB translates it" items={translatedMenuItems}>
+              <span class="chip" class:on={renderingFilter != null}>
+                <span>{renderingFilter ?? 'Translated'}</span>
+                <ChevronDown size={14} strokeWidth={2.4} />
+              </span>
+            </Menu>
+          {/if}
+        </div>
+      {/if}
+    {:else if !wordMode && r.book != null && r.chapter != null && r.span}
       <h2 id="original-title">Original text</h2>
       <p class="sub head-sub">{reference(r.book, r.chapter, r.span.startVerse, r.span.endVerse)} · tap a word for more</p>
+    {:else}
+      <h2 id="original-title">Original text</h2>
     {/if}
   {/snippet}
 
   {#if uses}
     <div class="uses">
-      {#if !useList}
+      {#if wordMode && uses.definition}
+        <div class="word-entry">
+          <div class="definition word-def reading" class:full={wordFullEntry} use:measureWord>{@html sanitize(uses.definition)}</div>
+          {#if wordLongEntry || wordFullEntry}
+            <button class="more pressable" onclick={() => (wordFullEntry = !wordFullEntry)}>{wordFullEntry ? 'Shorter' : 'Full entry'}</button>
+          {/if}
+        </div>
+      {/if}
+      {#if !useList || loadingAll}
         <div class="spin" role="status" aria-label="Loading"></div>
-      {:else}
-        {#each useList.slice(0, shown) as u, i (keyOf(u))}
-          {#if i === 0 || useList[i - 1].book !== u.book}
+      {:else if filteredList && filteredList.length === 0}
+        <p class="empty-uses">
+          {#if renderingFilter}
+            No verses where the {t?.abbreviation ?? 'translation'} has “{renderingFilter}”.
+          {:else}
+            No verses match this filter.
+          {/if}
+        </p>
+      {:else if filteredList}
+        {#each filteredList.slice(0, shown) as u, i (keyOf(u))}
+          {#if i === 0 || filteredList[i - 1].book !== u.book}
             {@const n = perBook.get(u.book) ?? 0}
             <div class="book-head" class:first={i === 0}><span>{getBook(u.book).name}</span><span class="count">{n} {n === 1 ? 'verse' : 'verses'}</span></div>
           {/if}
@@ -324,7 +634,7 @@
             </span>
           </button>
         {/each}
-        {#if shown < useList.length}<div class="spin" role="status" aria-label="Loading more" bind:this={end}></div>{/if}
+        {#if shown < filteredList.length}<div class="spin" role="status" aria-label="Loading more" bind:this={end}></div>{/if}
       {/if}
     </div>
   {:else}
@@ -340,7 +650,7 @@
         {/if}
       {:else if load.kind === 'unavailable'}
         <p class="sub">{load.why}</p>
-      {:else}
+      {:else if load.kind === 'ready'}
         {@const l = load}
         {#if selecting && l.verses.every((v) => !v.matched.size)}
           <p class="sub">No word here could be matched with confidence to the words you chose.</p>
@@ -403,6 +713,10 @@
                     {#if w.strong}
                       <button class="every pressable" onclick={() => showUses(w)}><TextSearch size={18} strokeWidth={2.2} />Every use in the Bible</button>
                     {/if}
+                    <div class="card-actions">
+                      <button class="quiet pressable" onclick={() => copyWord(w, e)}>Copy</button>
+                      <button class="quiet pressable" onclick={() => addWordToNote(v.verse, w, e)}>Add to note</button>
+                    </div>
                   </div>
                 {/key}
               {/if}
@@ -416,8 +730,10 @@
 
 <style>
   /* Accent text on the sheet's raised fills: in dark it's lifted towards white to stay readable (WCAG AA). */
-  .body { --ink: var(--tint); }
-  :global([data-theme='dark']) .body { --ink: color-mix(in srgb, var(--tint) 65%, white); }
+  .body, .uses, .filters { --ink: var(--tint); }
+  :global([data-theme='dark']) .body,
+  :global([data-theme='dark']) .uses,
+  :global([data-theme='dark']) .filters { --ink: color-mix(in srgb, var(--tint) 65%, white); }
   h2 { font: var(--t-title2); margin: 0; padding: 0 20px; }
   .head-sub { padding: 2px 20px 10px; }
   .sub { font: var(--t-subhead); color: var(--label-2); margin: 0; }
@@ -457,7 +773,7 @@
   .card {
     background: var(--fill-3);
     border-radius: 20px;
-    padding: 10px 8px 16px 16px;
+    padding: 10px 8px 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -481,6 +797,7 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
+  .word-def { -webkit-line-clamp: 3; }
   .definition.full { display: block; }
   .more { align-self: flex-start; font: 600 15px/20px var(--font-ui); color: var(--ink); padding: 2px 0; }
   .every {
@@ -495,6 +812,8 @@
     color: var(--ink);
     font: 600 15px/20px var(--font-ui);
   }
+  .card-actions { display: flex; align-items: center; gap: 20px; padding-top: 2px; }
+  .quiet { font: 500 15px/20px var(--font-ui); color: var(--ink); padding: 4px 0; }
   .download { display: flex; flex-direction: column; gap: 12px; padding: 8px 4px; }
   .download p { margin: 0; font: var(--t-subhead); color: var(--label-2); }
   .bar { height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
@@ -513,7 +832,45 @@
   .uses-head h2 { padding: 4px 0 0; }
   .uses-head h2 i { font: italic 400 17px/1 var(--font-ui); color: var(--label-2); }
   .back { display: grid; place-items: center; width: 40px; height: 44px; color: var(--tint); flex: none; }
+  .filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 20px 10px;
+  }
+  .filters :global(.anchor) { min-width: 0; min-height: 36px; color: inherit; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    background: var(--fill-2);
+    color: var(--label);
+    font: 500 14px/18px var(--font-ui);
+    white-space: nowrap;
+  }
+  .chip.on {
+    background: color-mix(in srgb, var(--tint) 16%, transparent);
+    color: var(--ink);
+  }
   .uses { padding: 0 20px 32px; }
+  .word-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 0 14px;
+    border-bottom: 0.5px solid var(--separator);
+    margin-bottom: 8px;
+  }
+  .empty-uses {
+    margin: 24px 0;
+    font: var(--t-subhead);
+    color: var(--label-2);
+    text-align: center;
+  }
   .book-head { display: flex; align-items: baseline; justify-content: space-between; padding: 20px 0 4px; font: 600 15px/20px var(--font-ui); color: var(--tint); }
   .book-head.first { padding-top: 4px; }
   .count { font: 500 12px/16px var(--font-ui); color: var(--label-2); }

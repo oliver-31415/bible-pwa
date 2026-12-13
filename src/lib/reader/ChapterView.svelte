@@ -134,6 +134,7 @@
   import type { FoundReference } from '../types'
   import { loadAtlas } from '../atlas/atlas'
   import { spanBetween, within, wordAround, type WordSpan } from '../original/match'
+  import { seedNoteText } from '../original/study'
 
   let {
     translationId,
@@ -158,8 +159,8 @@
     selection: Set<number>
     /** A verse to keep in view above the study sheet (its arrows, or opening it). */
     reveal?: number | null
-    /** Verses a new note is being written on, in place. */
-    draft?: [number, number] | null
+    /** Verses a new note is being written on, in place (with optional seeded text from a word card). */
+    draft?: { start: number; end: number; seed?: string } | null
     /** Words chosen by pressing and holding, on this chapter. */
     words?: WordSpan | null
     ontap: (v: number) => void
@@ -179,7 +180,9 @@
   let passages = $state<PassageWithTags[]>([])
   let footnotes = $state(new Map<number, VerseMark[]>())
   let loaded = $state(false)
+  let studyLoaded = $state(false)
   let editingId = $state<number | null>(null)
+  let editingSeed = $state<string | null>(null)
   let flashVerse = $state<number | null>(null)
   let scroller: HTMLDivElement
 
@@ -198,6 +201,7 @@
     const byVerse = new Map<number, VerseMark[]>()
     for (const m of fn) byVerse.set(m.pos % 1000, [...(byVerse.get(m.pos % 1000) ?? []), m])
     footnotes = byVerse
+    studyLoaded = true
   }
 
   onMount(() => {
@@ -211,22 +215,33 @@
   // A new note on verses already inside one passage edits that passage's note instead: the exact passage if there is
   // one, otherwise the only one around them.
   const matched = $derived.by(() => {
-    if (!draft) return null
-    const around = passages.filter((p) => p.passage.verseStart <= draft[0] && p.passage.verseEnd >= draft[1])
-    return passages.find((p) => p.passage.verseStart === draft[0] && p.passage.verseEnd === draft[1]) ?? (around.length === 1 ? around[0] : null)
+    if (!draft || !studyLoaded) return null
+    const around = passages.filter((p) => p.passage.verseStart <= draft.start && p.passage.verseEnd >= draft.end)
+    return passages.find((p) => p.passage.verseStart === draft.start && p.passage.verseEnd === draft.end) ?? (around.length === 1 ? around[0] : null)
   })
-  const draftRange = $derived(draft && !matched ? draft : null)
+  const draftRange = $derived(draft && studyLoaded && !matched ? draft : null)
   $effect(() => {
     if (!draft || !matched) return
-    const exact = matched.passage.verseStart === draft[0] && matched.passage.verseEnd === draft[1]
-    // Inside a wider passage, the sheet offers the choice: that passage's note, or one on these verses alone.
-    if (exact) editingId = matched.passage.id
-    else untrack(() => nav.open({ kind: 'annotate', book, chapter, start: draft![0], end: draft![1], focusNote: true }))
+    const exact = matched.passage.verseStart === draft.start && matched.passage.verseEnd === draft.end
+    // Inside a wider passage, plain Write a note offers the choice in the sheet; Add to note appends straight to it.
+    if (exact || draft.seed) {
+      editingSeed = draft.seed ?? null
+      editingId = matched.passage.id
+    } else {
+      untrack(() => nav.open({ kind: 'annotate', book, chapter, start: draft!.start, end: draft!.end, focusNote: true }))
+    }
     ondraftdone()
   })
 
+  // Keep a newly opened in-place editor in view.
+  $effect(() => {
+    const sel = editingId != null ? '.notes .editor' : draftRange ? '.draft .editor' : null
+    if (!sel || !isCurrent || !scroller) return
+    tick().then(() => scroller.querySelector<HTMLElement>(sel)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+  })
+
   const s = $derived(settings.value)
-  const rows = $derived(buildRows(verses, headings, passages, s.headings, s.marginNotes, draftRange))
+  const rows = $derived(buildRows(verses, headings, passages, s.headings, s.marginNotes, draftRange ? [draftRange.start, draftRange.end] : null))
   const passageAt = (v: number) => (s.marginNotes ? passages.find((p) => p.passage.verseStart <= v && p.passage.verseEnd >= v) : undefined)
   const barColor = (p: PassageWithTags) => (p.tags[0] ? tagColor(p.tags[0].color) : 'var(--separator-opaque)')
   const fillOf = (v: number) => (selection.has(v) ? 'select' : highlights.get(v) ?? null)
@@ -256,11 +271,11 @@
       }
     }
     // A note being written: its bar runs from the verses down into the editor.
-    if (draftRange && v >= draftRange[0] && v <= draftRange[1]) {
+    if (draftRange && v >= draftRange.start && v <= draftRange.end) {
       return {
         color: 'var(--separator-opaque)',
-        above: prev?.kind === 'verse' && prev.verse.verse >= draftRange[0],
-        below: (next?.kind === 'verse' && next.verse.verse <= draftRange[1]) || next?.kind === 'draft',
+        above: prev?.kind === 'verse' && prev.verse.verse >= draftRange.start,
+        below: (next?.kind === 'verse' && next.verse.verse <= draftRange.end) || next?.kind === 'draft',
       }
     }
     return null
@@ -735,15 +750,16 @@
             {#if editingId === p.passage.id}
               <NoteEditor
                 initial={p.passage.note}
+                startText={editingSeed ? seedNoteText(p.passage.note, editingSeed) : p.passage.note}
                 highlightLinks={s.noteLinks}
                 extraLabel="Topics"
-                onextra={() => { editingId = null; ontopicsfor(p.passage.verseStart, p.passage.verseEnd, p.passage.id) }}
-                oncancel={() => (editingId = null)}
-                onsave={(t) => { editingId = null; db.updateNote(p.passage.id, t) }}
+                onextra={() => { editingId = null; editingSeed = null; ontopicsfor(p.passage.verseStart, p.passage.verseEnd, p.passage.id) }}
+                oncancel={() => { editingId = null; editingSeed = null }}
+                onsave={(t) => { editingId = null; editingSeed = null; db.updateNote(p.passage.id, t) }}
               />
             {:else}
               <!-- Tapping a passage's notes edits the note right here. -->
-              <div class="note-text" role="button" tabindex="0" aria-label={p.passage.note.trim() ? undefined : 'Add a note'} onclick={() => (editingId = p.passage.id)} onkeydown={() => {}}>
+              <div class="note-text" role="button" tabindex="0" aria-label={p.passage.note.trim() ? undefined : 'Add a note'} onclick={() => { editingSeed = null; editingId = p.passage.id }} onkeydown={() => {}}>
                 {#if p.passage.note.trim()}<LinkedNote text={p.passage.note} links={s.noteLinks} onopen={openReference} />{/if}
               </div>
             {/if}
@@ -754,6 +770,8 @@
       <div class="notes draft">
         <span class="bar above" style:background="var(--separator-opaque)"></span>
         <NoteEditor
+          initial=""
+          startText={draftRange?.seed ? seedNoteText('', draftRange.seed) : ''}
           highlightLinks={s.noteLinks}
           extraLabel="Topics"
           onextra={() => { ondraftdone(); ontopicsfor(row.start, row.end) }}

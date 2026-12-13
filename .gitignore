@@ -8,3 +8,4 @@ dist-ssr
 *.epub
 review/shots-*/
 review/atlas-port/*.png
+review/round4-pwa/*.png

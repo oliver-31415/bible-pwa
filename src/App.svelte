@@ -58,7 +58,7 @@
 
   // The verse the study sheet is on, kept in view above it.
   let reveal = $state<{ book: number; chapter: number; verse: number } | null>(null)
-  let draft = $state<[number, number] | null>(null)
+  let draft = $state<{ start: number; end: number; seed?: string } | null>(null)
   let selection = $state(new Set<number>())
 
   $effect(() => {
@@ -162,7 +162,7 @@
       {:else if screen.kind === 'topic'}<TopicScreen tagId={screen.tagId} />
       {:else if screen.kind === 'search'}<SearchScreen query={screen.query} />
       {:else if screen.kind === 'settings'}<SettingsScreen />
-      {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} />
+      {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} places={screen.places} title={screen.title} />
       {/if}
     </div>
   {/each}

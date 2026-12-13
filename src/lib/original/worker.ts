@@ -6,6 +6,13 @@
 // translation's text is in it.
 
 import sqlite3InitModule, { type Database, type SqlValue } from '@sqlite.org/sqlite-wasm'
+import {
+  findLexiconCandidates,
+  groupAndRankLexicon,
+  indexLexicon,
+  type IndexedLexiconRow,
+  type LexiconHit,
+} from './study'
 
 /** Bumped when the data changes: an older copy is replaced the next time it's opened. */
 const VERSION = 1
@@ -21,9 +28,15 @@ type Pool = Awaited<ReturnType<Sqlite3['installOpfsSAHPoolVfs']>>
 let sqlite3: Sqlite3
 let pool: Pool | null = null
 let indexed = false
+let lexiconIndex: IndexedLexiconRow[] | null = null
+
+const hasOpfs =
+  typeof FileSystemFileHandle !== 'undefined' &&
+  'createSyncAccessHandle' in FileSystemFileHandle.prototype
 
 const started = (async () => {
   sqlite3 = await sqlite3InitModule()
+  if (!hasOpfs) return
   // The pool can be locked for a moment by a worker that hasn't let go yet (a reload, a second tab): try again.
   for (let attempt = 0; !pool; attempt++) {
     try {
@@ -88,11 +101,44 @@ async function need() {
   if (!db) throw new Error('not installed')
 }
 
+function ensureWordsIndex() {
+  if (indexed) return
+  try {
+    db!.exec('CREATE INDEX IF NOT EXISTS words_strong ON words (strong, book, chapter, verse)')
+    indexed = true
+  } catch (e) {
+    console.warn('Couldn’t index the original words', e)
+  }
+}
+
 const api = {
   /** Whether the data is here to use, and whether it's kept between visits (without a private file system, not). */
   async status() {
     await started
     return { installed: !!db, kept: !!pool }
+  },
+
+  /** Closes the database, removes it from the private file system, and clears cached state. */
+  async remove() {
+    await started
+    if (db) {
+      try {
+        db.close()
+      } catch {
+        // Already closed.
+      }
+      db = null
+    }
+    if (pool) {
+      try {
+        pool.unlink(FILE)
+      } catch {
+        // Already gone.
+      }
+    }
+    indexed = false
+    lexiconIndex = null
+    return true
   },
 
   /**
@@ -261,22 +307,50 @@ const api = {
   },
 
   /**
-   * Every verse a word is used in, in Bible order. The index this needs is built the first time (a few seconds)
-   * rather than downloaded; without it the search still works, only slower.
+   * Looks up Hebrew/Greek words in the lexicon by Strong's code, original script or transliteration.
+   * Returns empty without downloading if the database isn't installed.
    */
-  async uses(strong: string): Promise<Use[]> {
-    await need()
-    if (!indexed) {
-      try {
-        db!.exec('CREATE INDEX IF NOT EXISTS words_strong ON words (strong, book, chapter, verse)')
-        indexed = true
-      } catch (e) {
-        console.warn('Couldn’t index the original words', e)
+  async searchLexicon(query: string): Promise<LexiconHit[]> {
+    await started
+    if (!db) return []
+    if (!lexiconIndex) {
+      lexiconIndex = indexLexicon(
+        all('SELECT strong, lemma, translit, gloss FROM lexicon').map((r) => ({
+          strong: String(r.strong ?? ''),
+          lemma: String(r.lemma ?? ''),
+          translit: String(r.translit ?? ''),
+          gloss: String(r.gloss ?? ''),
+        })),
+      )
+    }
+    const candidates = findLexiconCandidates(query, lexiconIndex)
+    if (!candidates.length) return []
+    ensureWordsIndex()
+    const counts: Record<string, number> = {}
+    // Chunked grouped counts for the candidate Strong's keys only.
+    const unique = [...new Set(candidates.map((c) => c.row.strong))]
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500)
+      for (const r of all(`SELECT strong, COUNT(*) AS uses FROM words WHERE strong IN (${chunk.map(() => '?').join(',')}) GROUP BY strong`, chunk)) {
+        counts[String(r.strong)] = Number(r.uses)
       }
     }
+    return groupAndRankLexicon(candidates, counts, 3)
+  },
+
+  /**
+   * Every verse a word (or merged senses of a word) is used in, in Bible order. The index this needs is built the
+   * first time (a few seconds) rather than downloaded; without it the search still works, only slower.
+   */
+  async uses(strong: string | string[]): Promise<Use[]> {
+    await need()
+    ensureWordsIndex()
+    const keys = [...new Set(Array.isArray(strong) ? strong : [strong])].filter(Boolean)
+    if (!keys.length) return []
+    const placeholders = keys.map(() => '?').join(',')
     return all(
-      'SELECT book, chapter, verse, COUNT(*) AS times FROM words WHERE strong = ? GROUP BY book, chapter, verse ORDER BY book, chapter, verse',
-      [strong],
+      `SELECT book, chapter, verse, COUNT(*) AS times FROM words WHERE strong IN (${placeholders}) GROUP BY book, chapter, verse ORDER BY book, chapter, verse`,
+      keys,
     ).map((r) => ({ book: Number(r.book), chapter: Number(r.chapter), verse: Number(r.verse), times: Number(r.times) }))
   },
 }

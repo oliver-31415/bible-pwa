@@ -55,7 +55,9 @@
     book,
     chapter: startChapter,
     place: startPlace,
-  }: { book?: number; chapter?: number; place?: string } = $props()
+    places: startPlaces,
+    title: startTitle,
+  }: { book?: number; chapter?: number; place?: string; places?: string[]; title?: string } = $props()
 
   // Register navigation title and status bar tone for this pushed screen.
   const depth = nav.stack.length - 1
@@ -79,6 +81,8 @@
   // --- Map UI state ---
   let period = $state(-1)
   let chapterKey = $state(untrack(() => (book && startChapter ? book * 1000 + startChapter : 0)))
+  let topicIds = $state<string[] | null>(untrack(() => (startPlaces?.length ? [...new Set(startPlaces)] : null)))
+  let topicTitle = $state(untrack(() => startTitle ?? ''))
   let selectedId = $state<string | null>(untrack(() => startPlace ?? null))
   let sheetOpen = $state(untrack(() => startPlace != null))
   let alternatives = $state(false)
@@ -104,6 +108,21 @@
   const at = $derived(journey ? Math.max(-1, Math.min(journey.named.length - 1, step)) : -1)
   const selectedPlace = $derived(selectedId && atlas ? (atlas.placeById.get(selectedId) ?? null) : null)
 
+  const topicPlaces = $derived.by<Place[]>(() => {
+    if (!atlas || !topicIds?.length) return []
+    const seen = new Set<string>()
+    const out: Place[] = []
+    for (const id of topicIds) {
+      if (seen.has(id)) continue
+      const p = atlas.placeById.get(id)
+      if (p?.located) {
+        seen.add(id)
+        out.push(p)
+      }
+    }
+    return out.sort((a, b) => b.rank - a.rank)
+  })
+
   const shown = $derived.by<Place[]>(() => {
     if (!atlas) return []
     if (journey) {
@@ -117,6 +136,7 @@
       }
       return out
     }
+    if (topicIds?.length) return topicPlaces
     if (chapterKey > 0) return atlas.placesIn(Math.floor(chapterKey / 1000), chapterKey % 1000)
     if (period >= 0) return atlas.places.filter((p) => p.located && p.periods.has(period))
     return atlas.places.filter((p) => p.located)
@@ -229,7 +249,16 @@
 
   function frame() {
     if (!atlas || width <= 0 || height <= 0) return
-    if (chapterKey > 0) {
+    if (topicIds?.length) {
+      const ps = topicPlaces
+      if (ps.length === 0) return
+      const pad = 0.6
+      const minLon = Math.min(...ps.map((p) => p.lon!))
+      const maxLon = Math.max(...ps.map((p) => p.lon!))
+      const minLat = Math.min(...ps.map((p) => p.lat!))
+      const maxLat = Math.max(...ps.map((p) => p.lat!))
+      fly(fitBounds(minLon - pad, minLat - pad, maxLon + pad, maxLat + pad, width, height, topInset, 0, camera))
+    } else if (chapterKey > 0) {
       const ps = atlas.placesIn(Math.floor(chapterKey / 1000), chapterKey % 1000).filter((p) => p.located)
       if (ps.length === 0) return
       const pad = 0.6
@@ -317,7 +346,7 @@
       drawNow()
       const p = selectedId ? a.placeById.get(selectedId) : null
       if (p) flyToPlace(p)
-      else if (chapterKey > 0 || period >= 0) frame()
+      else if (topicIds?.length || chapterKey > 0 || period >= 0) frame()
     })
   })
 
@@ -359,7 +388,7 @@
       orderedPlaces,
       projected,
       selected: marked,
-      focused: chapterKey > 0 && !journey,
+      focused: (chapterKey > 0 || (topicIds?.length ?? 0) > 0) && !journey,
       topInset,
       eventPlaces,
       alternatives,
@@ -630,7 +659,11 @@
     Promise.all([loadAtlas(), loadGeo()])
       .then(([a, g]) => {
         if (!alive) return
-        // A chapter that names no place on the map opens the whole atlas instead of an empty view.
+        // A topic or chapter with no located place on the map opens the whole atlas instead of an empty view.
+        if (topicIds?.length) {
+          const located = topicIds.filter((id) => a.placeById.get(id)?.located)
+          topicIds = located.length ? located : null
+        }
         if (chapterKey > 0) {
           const bk = Math.floor(chapterKey / 1000)
           const ch = chapterKey % 1000
@@ -934,6 +967,7 @@
                   panelHeight = 0
                 }
                 if (!shown.includes(p) || wasJourney) {
+                  topicIds = null
                   chapterKey = 0
                   if (period >= 0 && !p.periods.has(period)) period = -1
                 }
@@ -955,7 +989,19 @@
       </div>
     {:else if atlas}
       <div class="chips-bar" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
-        {#if chapterKey > 0}
+        {#if topicIds?.length}
+          <button
+            class="chip active"
+            onclick={() => {
+              topicIds = null
+              frame()
+            }}
+            aria-label="Clear topic filter"
+          >
+            <span>{topicTitle || 'Topic'}</span>
+            <X size={15} strokeWidth={2.4} />
+          </button>
+        {:else if chapterKey > 0}
           <button
             class="chip active"
             onclick={() => {
@@ -982,8 +1028,9 @@
         {/each}
         <button
           class="chip"
-          class:active={chapterKey === 0 && period < 0}
+          class:active={!topicIds?.length && chapterKey === 0 && period < 0}
           onclick={() => {
+            topicIds = null
             chapterKey = 0
             period = -1
             frame()
@@ -994,8 +1041,9 @@
         {#each atlas.periods as pd, i (pd.id)}
           <button
             class="chip"
-            class:active={chapterKey === 0 && period === i}
+            class:active={!topicIds?.length && chapterKey === 0 && period === i}
             onclick={() => {
+              topicIds = null
               chapterKey = 0
               period = period === i ? -1 : i
               frame()

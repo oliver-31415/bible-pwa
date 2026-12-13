@@ -1,6 +1,7 @@
 <script lang="ts">
   // Settings, as an iOS grouped table: the Bibles (and which one the app opens in), backup and restore of the
   // owner's study data in the Android app's format, and appearance.
+  import { onMount } from 'svelte'
   import { Plus, Download, Upload, Check, Ellipsis, Trash2 } from '@lucide/svelte'
   import Menu from '../ui/Menu.svelte'
   import Page from '../ui/Page.svelte'
@@ -14,6 +15,7 @@
   import { reader } from '../reader.svelte'
   import { settings, ACCENTS, type ThemeMode } from '../settings.svelte'
   import { exportBackup, parseBackup } from '../data/backup'
+  import { download, ensureOriginal, originalStatus, refreshOriginalStatus, removeOriginal } from '../original/client.svelte'
   import type { Translation } from '../types'
 
   const s = $derived(settings.value)
@@ -84,6 +86,35 @@
   const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
   let biblePicker: ImportButton
   let backupPicker: ImportButton
+
+  onMount(() => {
+    refreshOriginalStatus().catch(() => {})
+  })
+
+  async function downloadOriginal() {
+    try {
+      await ensureOriginal()
+    } catch (e) {
+      nav.confirm({
+        title: 'Couldn’t download',
+        message: e instanceof Error ? e.message : 'The original text couldn’t be downloaded.',
+        actions: [{ label: 'OK', role: 'cancel' }],
+      })
+    }
+  }
+
+  function confirmRemoveOriginal() {
+    nav.confirm({
+      title: 'Remove the Hebrew and Greek?',
+      message: 'You can download them again.',
+      actions: [
+        { label: 'Cancel', role: 'cancel' },
+        { label: 'Remove', role: 'destructive', run: () => { removeOriginal().catch(() => {}) } },
+      ],
+    })
+  }
+
+  const origPct = $derived(download.value != null ? Math.round(download.value * 100) : null)
 </script>
 
 <Page title="Settings" grouped>
@@ -106,6 +137,32 @@
       </Row>
     {/each}
     <Row title="Add Bible" tinted onclick={() => biblePicker.pick()}>{#snippet leading()}<Plus size={22} strokeWidth={2.2} />{/snippet}</Row>
+    <div class="cell orig-row">
+      <div class="orig-text">
+        <span class="orig-title">Hebrew &amp; Greek</span>
+        {#if origPct != null}
+          <div class="orig-prog">
+            <div class="orig-bar" class:indeterminate={origPct === 0} role="progressbar" aria-label="Download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={origPct}>
+              <span style:width={origPct > 0 ? `${origPct}%` : '35%'}></span>
+            </div>
+            <span class="orig-sub">{origPct > 0 ? `${origPct}%` : 'Downloading…'}</span>
+          </div>
+        {:else if !originalStatus.known}
+          <span class="orig-sub">&nbsp;</span>
+        {:else if originalStatus.installed}
+          <span class="orig-sub">{originalStatus.kept ? 'On this phone' : 'Downloaded for this visit only'}</span>
+        {:else}
+          <span class="orig-sub">For original text and word study · 14 MB</span>
+        {/if}
+      </div>
+      {#if origPct == null && originalStatus.known}
+        {#if !originalStatus.installed}
+          <button class="orig-btn tint pressable" onclick={downloadOriginal}>Download</button>
+        {:else if originalStatus.kept}
+          <button class="orig-btn destructive pressable" onclick={confirmRemoveOriginal}>Remove</button>
+        {/if}
+      {/if}
+    </div>
     <ImportButton bind:this={biblePicker} onpick={(file) => nav.open({ kind: 'import', file })} />
   </Group>
 
@@ -145,4 +202,18 @@
   .swatch { width: 30px; height: 30px; border-radius: 50%; }
   .swatch.on { box-shadow: 0 0 0 2px var(--cell), 0 0 0 4px var(--label); }
   .about { font: var(--t-footnote); color: var(--label-2); margin: 0 32px 24px; text-align: center; }
+  .orig-row { gap: 12px; min-height: 44px; padding: 10px 16px; }
+  .orig-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .orig-title { font: var(--t-body); color: var(--label); }
+  .orig-sub { font: var(--t-footnote); color: var(--label-2); }
+  .orig-prog { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
+  .orig-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
+  .orig-bar span { display: block; height: 100%; background: var(--tint); transition: width 0.2s; }
+  .orig-bar.indeterminate span { animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(300%); }
+  }
+  .orig-btn { flex: none; font: 500 15px/20px var(--font-ui); min-height: 36px; padding: 6px 0 6px 10px; }
+  .orig-btn.destructive { color: var(--red); }
 </style>

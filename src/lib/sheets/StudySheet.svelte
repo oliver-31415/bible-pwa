@@ -4,7 +4,7 @@
   // place (with a back stack) or jump to verses; a cross-reference peeks at its verse first. The same sheet shows
   // maps, the articles list, book introductions and index entries.
   import { onMount, tick, untrack } from 'svelte'
-  import { ChevronLeft, ChevronRight, X } from '@lucide/svelte'
+  import { ChevronLeft, ChevronRight, MapPin, X } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
   import Segmented from '../ui/Segmented.svelte'
   import MapPager from './MapPager.svelte'
@@ -16,6 +16,7 @@
   import { passageLabel, reference, spanLabel } from '../labels'
   import { sanitize, linkClick, verseLink, crossRefCodes, footnoteLead, unlinkLead, indexSubject } from '../rich'
   import { contentsOf, isChart, isEssay, partOf, placeOf, byline, type Contents } from '../contents'
+  import { loadAtlas, type Atlas, type Place } from '../atlas/atlas'
   import { CROSS_REFERENCE, FOOTNOTE, type Article, type PassageWithTags, type StudyNote, type VerseMark } from '../types'
 
   let { request, onclose }: { request: Extract<SheetRequest, { kind: 'study' }>; onclose: () => void } = $props()
@@ -46,6 +47,7 @@
   const end = $derived(stepped ?? request.end)
 
   let data = $state<{ notes: StudyNote[]; marks: VerseMark[]; mentions: PassageWithTags[] } | null>(null)
+  let atlas = $state<Atlas | null>(null)
   let verses = $state<number[]>([])
   let anchor = $state<string | null>(place.article ?? null)
   // Articles opened from other articles, so Back retraces them.
@@ -89,6 +91,7 @@
   })
 
   onMount(async () => {
+    loadAtlas().then((a) => (atlas = a)).catch(() => {})
     await tick()
     if (scroller && place.notesScroll && !anchor) scroller.scrollTop = place.notesScroll
   })
@@ -125,11 +128,12 @@
     }
   })
 
+  const places = $derived<Place[]>(!anchor && ref && atlas ? atlas.placesIn(ref.book, ref.chapter, start, end).slice(0, 12) : [])
   const crossRefs = $derived(data?.marks.filter((m) => m.kind === CROSS_REFERENCE) ?? [])
   const footnotes = $derived(data?.marks.filter((m) => m.kind === FOOTNOTE) ?? [])
   const tabs = $derived(
     [
-      (data?.notes.length || data?.mentions.length) && 'notes',
+      (data?.notes.length || data?.mentions.length || places.length) && 'notes',
       crossRefs.length && 'crossrefs',
       footnotes.length && 'footnotes',
     ].filter(Boolean) as Tab[],
@@ -304,6 +308,15 @@
             {/each}
           </section>
         {/if}
+        {#if places.length}
+          <section class="places" aria-label="Places mentioned">
+            {#each places as p (p.id)}
+              <button class="place-chip pressable" onclick={() => nav.push({ kind: 'atlas', place: p.id })}>
+                <MapPin size={15} strokeWidth={2.2} /><span>{p.name}</span>
+              </button>
+            {/each}
+          </section>
+        {/if}
         {#each data.notes as n (n.id)}
           <div class="note prose" onclick={(e) => linkClick(e, onLink)} role="presentation">{@html sanitize(unlinkLead(n.html))}</div>
         {/each}
@@ -386,8 +399,22 @@
   .loading { height: 120px; }
   .empty { color: var(--label-2); }
   .note { padding: 14px 0; }
-  .note + .note, .mentions + .note { box-shadow: 0 -0.5px 0 var(--separator); }
+  .note + .note, .mentions + .note, .places + .note { box-shadow: 0 -0.5px 0 var(--separator); }
   .note:first-child { padding-top: 4px; }
+  .places { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 14px; --ink: var(--tint); }
+  :global([data-theme='dark']) .places { --ink: color-mix(in srgb, var(--tint) 65%, white); }
+  .place-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 12px 0 10px;
+    border-radius: 16px;
+    background: var(--fill-3);
+    color: var(--label);
+    font: 500 14px/18px var(--font-ui);
+  }
+  .place-chip :global(svg) { color: var(--ink); flex: none; }
   .mentions h3, .list h3 { font: var(--t-footnote); text-transform: uppercase; letter-spacing: 0.02em; color: var(--tint); margin: 6px 0 8px; }
   .list h3 { margin-top: 18px; }
   .list h3.first { margin-top: 2px; }

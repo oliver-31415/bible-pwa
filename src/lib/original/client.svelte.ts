@@ -15,6 +15,28 @@ class Progress {
 }
 export const download = new Progress()
 
+class Status {
+  installed = $state(false)
+  kept = $state(false)
+  known = $state(false)
+}
+export const originalStatus = new Status()
+
+/** Reads the worker's current installed/OPFS state without starting a download. */
+export async function refreshOriginalStatus() {
+  const s = await original.status()
+  originalStatus.installed = s.installed
+  originalStatus.kept = s.kept
+  originalStatus.known = true
+  return s
+}
+
+/** Removes the downloaded original database and refreshes status. */
+export async function removeOriginal() {
+  await original.remove()
+  await refreshOriginalStatus()
+}
+
 function start() {
   if (worker) return worker
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
@@ -60,8 +82,8 @@ let installing: Promise<boolean> | null = null
 
 /** Opens the original text, downloading it the first time. Rejects with a message to show if it can't. */
 export async function ensureOriginal(): Promise<void> {
-  const { installed } = await original.status()
-  if (installed) return
+  const s = await refreshOriginalStatus()
+  if (s.installed) return
   if (!installing) {
     // Reopening the sheet mid-download picks up the same download, its progress where it was.
     download.value = 0
@@ -71,4 +93,5 @@ export async function ensureOriginal(): Promise<void> {
     })
   }
   await installing
+  await refreshOriginalStatus()
 }

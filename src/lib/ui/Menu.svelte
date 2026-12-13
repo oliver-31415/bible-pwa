@@ -14,11 +14,12 @@
   import type { Snippet } from 'svelte'
   import { Check } from '@lucide/svelte'
 
-  let { items, label, children, align = 'right' }: {
+  let { items, label, children, align = 'right', header }: {
     items: MenuItem[]
     label: string
     children: Snippet
     align?: 'left' | 'right'
+    header?: string
   } = $props()
 
   let open = $state(false)
@@ -32,7 +33,8 @@
     const below = innerHeight - r.bottom
     const up = below < items.length * 45 + 22 && r.top > below
     const room = Math.max(120, (up ? r.top : below) - 22)
-    pos = { top: r.bottom + 6, bottom: innerHeight - r.top + 6, left: r.left, right: innerWidth - r.right, up, room }
+    const left = Math.max(16, Math.min(r.left, innerWidth - 266))
+    pos = { top: r.bottom + 6, bottom: innerHeight - r.top + 6, left, right: innerWidth - r.right, up, room }
     open = !open
   }
 
@@ -71,6 +73,7 @@
     style:transform-origin="{pos.up ? 'bottom' : 'top'} {align}"
     style:max-height="{pos.room}px"
   >
+    {#if header}<div class="header" role="presentation">{header}</div>{/if}
     {#each items as item}
       <button role="menuitem" class:destructive={item.destructive} onclick={() => choose(item)}>
         <span class="check">{#if item.checked}<Check size={17} strokeWidth={2.6} />{/if}</span>
@@ -92,15 +95,16 @@
     border-radius: 13px;
     overflow: hidden auto;
     overscroll-behavior: contain;
-    background: color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+    background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
     -webkit-backdrop-filter: blur(40px) saturate(180%);
     backdrop-filter: blur(40px) saturate(180%);
     box-shadow: 0 10px 50px rgba(0, 0, 0, 0.25), 0 0 0 0.5px var(--separator);
+    transform: translateZ(0);
     animation: pop 0.32s var(--ease-ios);
   }
   @keyframes pop {
-    from { transform: scale(0.6); opacity: 0; }
-    to { transform: scale(1); opacity: 1; }
+    from { transform: translateZ(0) scale(0.6); opacity: 0; }
+    to { transform: translateZ(0) scale(1); opacity: 1; }
   }
   .menu button {
     display: flex;
@@ -116,6 +120,12 @@
   .menu button + button { box-shadow: 0 -0.5px 0 var(--separator); }
   .menu button:active { background: var(--fill-2); }
   .menu button.destructive { color: var(--red); }
+  .header {
+    padding: 9px 16px 7px;
+    font: var(--t-footnote);
+    color: var(--label-2);
+    box-shadow: 0 0.5px 0 var(--separator);
+  }
   .check { width: 20px; display: grid; place-items: center; flex: none; }
   .label { flex: 1; }
 </style>

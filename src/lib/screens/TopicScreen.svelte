@@ -2,7 +2,7 @@
   // One topic: the owner's summary of the idea, then its verses (in Bible order or newest first), each card with its
   // note. Share sends the whole topic as text; "+" adds a verse by typing its reference.
   import { onMount } from 'svelte'
-  import { Ellipsis, Plus, Share, BookOpen } from '@lucide/svelte'
+  import { Ellipsis, Map as MapIcon, Plus, Share, BookOpen } from '@lucide/svelte'
   import Empty from '../ui/Empty.svelte'
   import Page from '../ui/Page.svelte'
   import Segmented from '../ui/Segmented.svelte'
@@ -19,11 +19,13 @@
   import { reference } from '../labels'
   import { parseReference, hasChapter } from '../data/reference'
   import { SINGLE_CHAPTER_BOOKS } from '../data/books'
+  import { loadAtlas, type Atlas, type Place } from '../atlas/atlas'
   import type { PassageWithTags, Tag } from '../types'
 
   let { tagId }: { tagId: number } = $props()
   let tag = $state<Tag | null>(null)
   let passages = $state<PassageWithTags[]>([])
+  let atlas = $state<Atlas | null>(null)
   let sort = $state<'bible' | 'newest'>('bible')
   let editing = $state(false)
   let adding = $state(false)
@@ -41,10 +43,24 @@
   }
   onMount(() => {
     load()
+    loadAtlas().then((a) => (atlas = a)).catch(() => {})
     return onChange(['tags', 'passages', 'passage_tags'], load)
   })
 
   const sorted = $derived(sort === 'newest' ? [...passages].sort((a, b) => b.passage.createdAt - a.passage.createdAt) : passages)
+
+  /** Located places mentioned in any of this topic's passages, deduplicated and ordered by prominence. */
+  const topicPlaces = $derived.by<Place[]>(() => {
+    if (!atlas || !passages.length) return []
+    const seen = new Map<string, Place>()
+    for (const { passage: r } of passages) {
+      if (r.book <= 0) continue
+      for (const p of atlas.placesIn(r.book, r.chapter, r.verseStart, r.verseEnd)) {
+        if (p.located && !seen.has(p.id)) seen.set(p.id, p)
+      }
+    }
+    return [...seen.values()].sort((a, b) => b.rank - a.rank)
+  })
 
   function open(book: number, chapter: number, verse: number) {
     reader.jumpTo(book, chapter, verse)
@@ -119,6 +135,9 @@
   {#snippet actions()}
     <button class="icon pressable" aria-label="Share topic" disabled={!passages.length} onclick={share}><Share size={21} strokeWidth={2} /></button>
     <button class="icon pressable" aria-label="Add verse" onclick={() => { primeKeyboard(); adding = true }}><Plus size={25} strokeWidth={2.2} /></button>
+    {#if topicPlaces.length}
+      <button class="icon pressable" aria-label="Show places on map" onclick={() => nav.push({ kind: 'atlas', places: topicPlaces.map((p) => p.id), title: tag?.name ?? '' })}><MapIcon size={21} strokeWidth={2} /></button>
+    {/if}
     <Menu
       label="More"
       items={[

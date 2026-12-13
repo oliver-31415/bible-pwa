@@ -15,6 +15,8 @@
   import { createVocabulary, buildQuery, fold, type Vocabulary } from '../data/vocabulary'
   import { passageLabel, spanLabel } from '../labels'
   import { indexSubject } from '../rich'
+  import { original } from '../original/client.svelte'
+  import { couldLookupOriginal, strongLabel, type LexiconHit } from '../original/study'
   import type { Article, PassageWithTags, StudyNote, Tag, Verse } from '../types'
 
   let { query: initial = '' }: { query?: string } = $props()
@@ -28,7 +30,7 @@
   type Results =
     | { kind: 'idle' }
     | { kind: 'loading' }
-    | { kind: 'bible'; hits: { verse: Verse; inCurrent: boolean; otherId: number | null }[]; highlight: string[]; shown: string[] }
+    | { kind: 'bible'; hits: { verse: Verse; inCurrent: boolean; otherId: number | null }[]; highlight: string[]; shown: string[]; lexicon: LexiconHit[] }
     | { kind: 'mine'; passages: PassageWithTags[]; tags: Tag[] }
     | { kind: 'study'; notes: StudyNote[]; articles: Article[] }
   let results = $state<Results>({ kind: 'idle' })
@@ -74,10 +76,17 @@
       if (src === 'study') return show({ kind: 'study', ...(await db.searchStudy(q)) })
       const words = await vocabulary()
       const fts = buildQuery(q, (w, prefix) => (words.has(w, prefix) ? [] : words.similar(w, prefix)))
-      if (!fts) return show({ kind: 'idle' })
+      const lexiconPromise = couldLookupOriginal(q) ? original.searchLexicon(q).catch(() => []) : Promise.resolve<LexiconHit[]>([])
+      if (!fts) {
+        const lexicon = await lexiconPromise
+        return show(lexicon.length ? { kind: 'bible', hits: [], highlight: [], shown: [], lexicon } : { kind: 'idle' })
+      }
       const [from, to] = sc === 'old' ? [1, 39] : sc === 'new' ? [40, 66] : sc === 'book' ? [book, book] : [1, 999]
-      const hits = await db.search(t.id, fts.match, from, to, 1000).catch(() => [])
-      show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown })
+      const [hits, lexicon] = await Promise.all([
+        db.search(t.id, fts.match, from, to, 1000).catch(() => []),
+        lexiconPromise,
+      ])
+      show({ kind: 'bible', hits, highlight: fts.highlight, shown: fts.shown, lexicon })
     }, 220)
   })
   let searchId = 0
@@ -160,27 +169,50 @@
   <div class="results scroll" onscroll={() => field?.blur()}>
     {#if results.kind === 'bible'}
       {@const r = results}
-      {#if r.hits.length === 0}
+      {#if r.hits.length === 0 && r.lexicon.length === 0}
         {@render none()}
       {:else}
-        {@const others = [...new Set(r.hits.filter((h) => !h.inCurrent).map((h) => abbreviations.get(h.otherId ?? 0)).filter(Boolean))]}
-        {@const allOther = r.hits.every((h) => !h.inCurrent) && others.length === 1}
-        <div class="summary">
-          <span>
-            {[
-              r.hits.length >= 1000 ? '1,000+ verses' : `${r.hits.length} verse${r.hits.length === 1 ? '' : 's'}`,
-              scope !== 'all' ? `in ${scopeName(scope)}` : '',
-              allOther ? `matched in ${others[0]}` : '',
-              r.shown.length ? `also searched ${r.shown.join(', ')}` : '',
-            ].filter(Boolean).join(' · ')}
-          </span>
-        </div>
-        {#each r.hits as h (h.verse.id)}
-          <button class="hit row-press" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
-            <span class="ref">{chapterName(h.verse.book)} {h.verse.chapter}:{h.verse.verse}{#if !h.inCurrent && !allOther}<span class="other"> · matched in {abbreviations.get(h.otherId ?? 0)}</span>{/if}</span>
-            <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
-          </button>
-        {/each}
+        {#if r.lexicon.length > 0}
+          <section class="lexicon" class:followed={r.hits.length > 0}>
+            <h3 class="lex-head">Hebrew &amp; Greek</h3>
+            {#each r.lexicon as hit (hit.strongs.join(','))}
+              {@const hebrew = hit.strongs[0]?.startsWith('H')}
+              <button
+                class="hit row-press"
+                onclick={() => {
+                  field?.blur()
+                  nav.open({ kind: 'original', strongs: hit.strongs })
+                }}
+              >
+                <span class="lex-line" dir="ltr">
+                  <bdi class="lex-lemma" style:font-family={hebrew ? "'Ezra SIL', serif" : "'Gentium Plus', serif"} lang={hebrew ? 'he' : 'el'}>{hit.lemma}</bdi>
+                  {#if hit.translit}<span class="lex-sep" aria-hidden="true">·</span><i class="lex-tl">{hit.translit}</i>{/if}
+                </span>
+                <span class="lex-sub">{[hit.gloss, `${hit.uses} ${hit.uses === 1 ? 'time' : 'times'}`, strongLabel(hit.strongs)].filter(Boolean).join(' · ')}</span>
+              </button>
+            {/each}
+          </section>
+        {/if}
+        {#if r.hits.length > 0}
+          {@const others = [...new Set(r.hits.filter((h) => !h.inCurrent).map((h) => abbreviations.get(h.otherId ?? 0)).filter(Boolean))]}
+          {@const allOther = r.hits.every((h) => !h.inCurrent) && others.length === 1}
+          <div class="summary">
+            <span>
+              {[
+                r.hits.length >= 1000 ? '1,000+ verses' : `${r.hits.length} verse${r.hits.length === 1 ? '' : 's'}`,
+                scope !== 'all' ? `in ${scopeName(scope)}` : '',
+                allOther ? `matched in ${others[0]}` : '',
+                r.shown.length ? `also searched ${r.shown.join(', ')}` : '',
+              ].filter(Boolean).join(' · ')}
+            </span>
+          </div>
+          {#each r.hits as h (h.verse.id)}
+            <button class="hit row-press" onclick={() => open(h.verse.book, h.verse.chapter, h.verse.verse)}>
+              <span class="ref">{chapterName(h.verse.book)} {h.verse.chapter}:{h.verse.verse}{#if !h.inCurrent && !allOther}<span class="other"> · matched in {abbreviations.get(h.otherId ?? 0)}</span>{/if}</span>
+              <span class="text reading">{#each emphasise(h.verse.text.replace(/\n/g, ' '), r.highlight) as p}{#if p.b}<b>{p.t}</b>{:else}{p.t}{/if}{/each}</span>
+            </button>
+          {/each}
+        {/if}
       {/if}
     {:else if results.kind === 'mine'}
       {@const r = results}
@@ -256,4 +288,17 @@
   .headrow > :first-child { flex: 1; }
   .kind { font: var(--t-caption); color: var(--label-2); }
   .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .lexicon.followed { border-bottom: 0.5px solid var(--separator); padding-bottom: 4px; }
+  .lex-head {
+    font: 600 12px/16px var(--font-ui);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--label-2);
+    margin: 12px 20px 2px;
+  }
+  .lex-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0; font: var(--t-body); color: var(--label); }
+  .lex-lemma { font-size: 20px; line-height: 26px; color: var(--label); }
+  .lex-sep { color: var(--label-2); padding: 0 6px; }
+  .lex-tl { font: italic 400 16px/22px var(--font-ui); color: var(--label-2); }
+  .lex-sub { font: var(--t-subhead); color: var(--label-2); }
 </style>

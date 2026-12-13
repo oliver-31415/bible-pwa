@@ -18,7 +18,7 @@
 
   let { reveal = null, draft = $bindable(null), selection = $bindable(new Set<number>()) }: {
     reveal?: { book: number; chapter: number; verse: number } | null
-    draft?: [number, number] | null
+    draft?: { start: number; end: number; seed?: string } | null
     selection?: Set<number>
   } = $props()
 
@@ -119,13 +119,36 @@
     [-1, 0, 1].map((o) => ({ o, ref: chapters[index + o] as ChapterRef | undefined })).filter((p) => p.ref),
   )
 
-  /** The breadcrumb: back to the verses the sheet was on, and the sheet as it was left. */
+  /** The breadcrumb: back to the sheet left behind (study notes or an original word's Every-use list). */
   function backToStudy() {
     const last = nav.trail[nav.trail.length - 1]
     nav.trail = nav.trail.slice(0, -1)
     if (last.kind === 'study' && last.ref) reader.jumpTo(last.ref.book, last.ref.chapter, last.place?.verse ?? last.start, false)
     nav.open(last)
   }
+
+  const crumb = $derived.by(() => {
+    const last = nav.trail[nav.trail.length - 1]
+    if (!last) return null
+    if (last.kind === 'original' && last.uses) {
+      const hebrew = last.uses.strongs[0]?.startsWith('H')
+      return { text: last.uses.lemma, font: hebrew ? "'Ezra SIL', serif" : "'Gentium Plus', serif", lang: hebrew ? 'he' : 'el' }
+    }
+    return { text: 'Study notes', font: null, lang: undefined }
+  })
+
+  // A note seeded from a sheet (e.g. "Add to note" in the word card) opens once its chapter is showing.
+  $effect(() => {
+    const pending = nav.noteDraft
+    if (!pending) return
+    if (current.book !== pending.book || current.chapter !== pending.chapter) return
+    untrack(() => {
+      words = null
+      selection = new Set()
+      draft = { start: pending.start, end: pending.end, seed: pending.seed }
+      nav.noteDraft = null
+    })
+  })
 
   // --- words chosen by pressing and holding, on the chapter and translation they're in ---
   let words = $state<{ translation: number; book: number; chapter: number; span: WordSpan } | null>(null)
@@ -279,7 +302,7 @@
     if (!contiguous) return
     primeKeyboard()
     // With notes in the text, the note is written right under the verses; otherwise in the sheet.
-    if (settings.value.marginNotes) draft = [start, end]
+    if (settings.value.marginNotes) draft = { start, end }
     else nav.open({ kind: 'annotate', book: current.book, chapter: current.chapter, start, end, focusNote: true })
     selection = new Set()
   }
@@ -343,10 +366,10 @@
     <Menu items={moreItems} label="More"><Ellipsis size={24} strokeWidth={2} /></Menu>
   </header>
 
-  {#if nav.trail.length && !nav.sheet}
-    <!-- After following a link out of the study sheet: back to it as it was, like iOS's "‹ App" return. -->
+  {#if crumb && !nav.sheet}
+    <!-- After following a link out of a sheet: back to it as it was, like iOS's "‹ App" return. -->
     <button class="crumb pressable" onclick={backToStudy}>
-      <ChevronLeft size={17} strokeWidth={2.6} />Study notes
+      <ChevronLeft size={17} strokeWidth={2.6} />{#if crumb.font}<span class="crumb-word" style:font-family={crumb.font} lang={crumb.lang}>{crumb.text}</span>{:else}{crumb.text}{/if}
     </button>
   {/if}
 
@@ -427,7 +450,7 @@
     gap: 2px;
     padding: 6px 12px 6px 6px;
     border-radius: 16px;
-    background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+    background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
     -webkit-backdrop-filter: blur(20px);
     backdrop-filter: blur(20px);
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--separator);
@@ -435,6 +458,7 @@
     font: 600 14px/18px var(--font-ui);
     animation: rise 0.3s var(--ease-ios);
   }
+  .crumb-word { font-size: 16px; line-height: 20px; font-weight: 400; }
   .icon { display: grid; place-items: center; width: 44px; height: 44px; color: var(--tint); }
   .dock {
     position: absolute;

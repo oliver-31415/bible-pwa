@@ -6,6 +6,7 @@
 
   let {
     initial = '',
+    startText = initial,
     onsave,
     oncancel,
     extraLabel,
@@ -16,9 +17,11 @@
     allowEmpty = false,
     autofocus = true,
     buttons = true,
-    text = $bindable(initial),
+    text = $bindable(startText),
   }: {
     initial?: string
+    /** Starting content when different from the saved `initial` text (e.g. seeded from a word card). */
+    startText?: string
     onsave: (text: string) => void
     oncancel: () => void
     extraLabel?: string
