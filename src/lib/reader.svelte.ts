@@ -13,6 +13,8 @@ export interface Target {
   chapter: number
   verse: number
   flash: boolean
+  /** The last verse of a passage to flash with [verse]; a single verse leaves it out. */
+  through?: number
   id: number
 }
 
@@ -129,10 +131,14 @@ class Reader {
     write(RECENTS, list)
   }
 
-  /** Jumps somewhere. Unless it's the same chapter, the old place is offered as "Back" and both go into recents. */
-  jumpTo(book: number, chapter: number, verse?: number, offerBack = true) {
+  /**
+   * Jumps somewhere, flashing the verse, or the passage up to [through]. Unless it's the same chapter, the old place
+   * is offered as "Back" and both go into recents.
+   */
+  jumpTo(book: number, chapter: number, verse?: number, offerBack = true, through?: number) {
     const from: Place = { ...this.current, verse: this.visibleVerse }
-    this.target = { book, chapter, verse: verse ?? 1, flash: verse != null, id: Date.now() + Math.random() }
+    const last = verse != null && through != null && through > verse ? through : undefined
+    this.target = { book, chapter, verse: verse ?? 1, flash: verse != null, through: last, id: Date.now() + Math.random() }
     if (book === from.book && chapter === from.chapter) return
     this.addRecent(from)
     this.addRecent({ book, chapter, verse: verse ?? 1 })

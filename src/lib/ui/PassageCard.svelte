@@ -26,7 +26,8 @@
     hideTagId?: number
     /** Extra menu items; Notes cards get edit-topics and delete by default. */
     menu?: MenuItem[]
-    onopen: (book: number, chapter: number, verse: number) => void
+    /** Opens a place in the reader, lighting its verses up to [through]. */
+    onopen: (book: number, chapter: number, verse: number, through?: number) => void
   } = $props()
 
   const range = $derived(p.passage)
@@ -64,7 +65,7 @@
 
 <article class="card" class:free>
   <header>
-    <button class="ref" disabled={free} onclick={() => onopen(range.book, range.chapter, range.verseStart)}>{passageLabel(range)}</button>
+    <button class="ref" disabled={free} onclick={() => onopen(range.book, range.chapter, range.verseStart, range.verseEnd)}>{passageLabel(range)}</button>
     <Menu items={items} label="More"><Ellipsis size={20} strokeWidth={2.2} /></Menu>
   </header>
   {#if noteFirst}
@@ -72,13 +73,13 @@
       <NoteEditor initial={range.note} large highlightLinks={settings.value.noteLinks} oncancel={() => (editing = false)} onsave={(t) => { editing = false; db.updateNote(range.id, t) }} />
     {:else if range.note.trim()}
       <div class="note" role="button" tabindex="0" onclick={() => (editing = true)} onkeydown={() => {}}>
-        <LinkedNote text={range.note} links={settings.value.noteLinks} onopen={(r) => onopen(r.book, r.chapter, r.verseStart || 1)} />
+        <LinkedNote text={range.note} links={settings.value.noteLinks} onopen={(r) => onopen(r.book, r.chapter, r.verseStart || 1, r.verseEnd || undefined)} />
       </div>
     {/if}
   {/if}
   {#if verses.length}
     <!-- Verse numbers small and raised in the UI face, as in the reader, so they don't read as part of the text. -->
-    <p class="scripture reading" class:short={noteFirst} role="presentation" onclick={() => !free && onopen(range.book, range.chapter, range.verseStart)}>
+    <p class="scripture reading" class:short={noteFirst} role="presentation" onclick={() => !free && onopen(range.book, range.chapter, range.verseStart, range.verseEnd)}>
       {#each verses as v}{#if verses.length > 1}<sup>{v.verse}</sup>{' '}{/if}{v.text.replace(/\n/g, ' ')}{' '}{/each}
     </p>
   {/if}
@@ -87,7 +88,7 @@
       <NoteEditor initial={range.note} highlightLinks={settings.value.noteLinks} oncancel={() => (editing = false)} onsave={(t) => { editing = false; db.updateNote(range.id, t) }} />
     {:else if range.note.trim()}
       <div class="note small" role="button" tabindex="0" onclick={() => (editing = true)} onkeydown={() => {}}>
-        <LinkedNote text={range.note} links={settings.value.noteLinks} onopen={(r) => onopen(r.book, r.chapter, r.verseStart || 1)} />
+        <LinkedNote text={range.note} links={settings.value.noteLinks} onopen={(r) => onopen(r.book, r.chapter, r.verseStart || 1, r.verseEnd || undefined)} />
       </div>
     {/if}
   {/if}

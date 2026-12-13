@@ -62,8 +62,8 @@
     return [...seen.values()].sort((a, b) => b.rank - a.rank)
   })
 
-  function open(book: number, chapter: number, verse: number) {
-    reader.jumpTo(book, chapter, verse)
+  function open(book: number, chapter: number, verse: number, through?: number) {
+    reader.jumpTo(book, chapter, verse, true, through)
     nav.home()
   }
 

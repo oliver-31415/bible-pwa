@@ -36,8 +36,8 @@
     reader.recents.filter((r) => !(r.book === current.book && r.chapter === current.chapter) && byBook.has(r.book)).slice(0, 6),
   )
 
-  function go(book: number, chapter: number, verse?: number) {
-    reader.jumpTo(book, chapter, verse)
+  function go(book: number, chapter: number, verse?: number, through?: number) {
+    reader.jumpTo(book, chapter, verse, true, through)
     sheet.dismiss()
   }
 
@@ -70,7 +70,7 @@
   function submit() {
     if (parsed) {
       const list = byBook.get(parsed.book) ?? []
-      if (list.length) go(parsed.book, Math.min(Math.max(parsed.chapter, list[0]), list[list.length - 1]), parsed.verse)
+      if (list.length) go(parsed.book, Math.min(Math.max(parsed.chapter, list[0]), list[list.length - 1]), parsed.verse, parsed.verseEnd)
     } else if (shown.length === 1) chooseBook(shown[0].number)
   }
 

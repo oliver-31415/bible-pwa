@@ -88,8 +88,8 @@
     scroller?.querySelector(`[data-anchor="${firsts.get(l)}"]`)?.scrollIntoView({ block: 'start' })
   }
 
-  function open(book: number, chapter: number, verse: number) {
-    reader.jumpTo(book, chapter, verse)
+  function open(book: number, chapter: number, verse: number, through?: number) {
+    reader.jumpTo(book, chapter, verse, true, through)
     nav.home()
   }
 

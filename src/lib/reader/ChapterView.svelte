@@ -183,7 +183,9 @@
   let studyLoaded = $state(false)
   let editingId = $state<number | null>(null)
   let editingSeed = $state<string | null>(null)
-  let flashVerse = $state<number | null>(null)
+  /** The verses a jump landed on, lit briefly: one verse, or a whole passage. */
+  let flashing = $state<{ from: number; to: number } | null>(null)
+  let flashes = 0
   let scroller: HTMLDivElement
 
   async function loadText() {
@@ -578,7 +580,7 @@
   }
 
   function openReference(r: FoundReference) {
-    reader.jumpTo(r.book, r.chapter, r.verseStart || undefined)
+    reader.jumpTo(r.book, r.chapter, r.verseStart || undefined, true, r.verseEnd || undefined)
   }
 
   // --- position: jumps, the verse at the top, keeping a verse in view above the study sheet ---
@@ -612,8 +614,9 @@
       scrollToVerse(v, false)
       reader.consumeTarget(t)
       if (t.flash) {
-        flashVerse = v
-        setTimeout(() => (flashVerse = null), 1600)
+        const id = ++flashes
+        flashing = { from: v, to: Math.max(v, t.through ?? v) }
+        setTimeout(() => { if (flashes === id) flashing = null }, 1600)
       }
     })
   })
@@ -712,7 +715,7 @@
           class="verse reading"
           class:poetry={row.verse.poetry}
           class:selected={selection.has(v)}
-          class:flash={flashVerse === v}
+          class:flash={flashing != null && v >= flashing.from && v <= flashing.to}
           class:join-above={above}
           class:join-below={below}
           style:background={fill === 'select' ? 'var(--select)' : fill != null ? highlightFill(fill) : undefined}

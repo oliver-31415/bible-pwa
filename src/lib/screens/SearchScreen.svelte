@@ -128,9 +128,19 @@
     return text.replace(new RegExp(`(?<![\\p{L}'’])${c}(?!\\p{L})`, 'giu'), (m) => (m === m.toUpperCase() ? word[0].toUpperCase() + word.slice(1) : word))
   }
 
-  function open(b: number, c: number, v: number) {
-    reader.jumpTo(b, c, v)
+  /** Every result lands in the reader with its verses lit: one verse, or a passage up to [through]. */
+  function open(b: number, c: number, v: number, through?: number) {
+    reader.jumpTo(b, c, v, true, through)
     nav.home()
+  }
+
+  /** A study note lands the same way, on its verses, and opens over them as it would from the reader. */
+  function openNote(n: StudyNote) {
+    const chapter = Math.floor(n.start / 1000)
+    const start = n.start % 1000 || 1
+    const end = Math.floor(n.end / 1000) === chapter && n.end % 1000 < 999 ? Math.max(start, n.end % 1000) : start
+    open(n.book, chapter, start, end)
+    nav.open({ kind: 'study', ref: { book: n.book, chapter }, start, end })
   }
 
   const kindOf = (a: Article) => (a.anchor.startsWith('conc') ? 'Index' : a.anchor.startsWith('art') ? 'Essay' : a.anchor.startsWith('bk') ? 'Introduction' : 'Chart')
@@ -224,7 +234,7 @@
         </button>
       {/each}
       {#each r.passages as p (p.passage.id)}
-        <button class="hit row-press" disabled={p.passage.book === 0} onclick={() => open(p.passage.book, p.passage.chapter, p.passage.verseStart)}>
+        <button class="hit row-press" disabled={p.passage.book === 0} onclick={() => open(p.passage.book, p.passage.chapter, p.passage.verseStart, p.passage.verseEnd)}>
           <span class="ref" class:free={p.passage.book === 0}>{passageLabel(p.passage)}</span>
           <span class="snip">{#each emphasise(p.passage.note, terms) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
         </button>
@@ -243,7 +253,7 @@
       {/snippet}
       {#each named as a (a.id)}{@render articleRow(a)}{/each}
       {#each r.notes as n (n.id)}
-        <button class="hit row-press" onclick={() => nav.open({ kind: 'study', ref: { book: n.book, chapter: Math.floor(n.start / 1000) }, start: n.start % 1000 || 1, end: Math.floor(n.end / 1000) === Math.floor(n.start / 1000) && n.end % 1000 < 999 ? n.end % 1000 : n.start % 1000 || 1 })}>
+        <button class="hit row-press" onclick={() => openNote(n)}>
           <span class="headrow"><span class="ref">{spanLabel(n.book, n.start, n.end)}</span><span class="kind">Study note</span></span>
           <span class="snip">{#each emphasise(snippet(n.html, terms), terms, true) as x}{#if x.b}<b>{x.t}</b>{:else}{x.t}{/if}{/each}</span>
         </button>
