@@ -4,7 +4,7 @@
 // of `api` by name (see client.ts) and hears which tables changed, so open screens can refresh.
 
 import sqlite3InitModule, { type Database, type SqlValue } from '@sqlite.org/sqlite-wasm'
-import { SCHEMA, SCHEMA_VERSION } from './schema'
+import { MIGRATIONS, SCHEMA, SCHEMA_VERSION } from './schema'
 import { findNoteLinks as findReferences } from '../data/noteLinks'
 import type { Article, Heading, Passage, PassageWithTags, StudyNote, Tag, Verse, VerseMark } from '../types'
 
@@ -16,30 +16,47 @@ export const TAG_COLORS = [
 let db: Database
 /** False when OPFS isn't available (a private window, an old browser): data then lasts only for the session. */
 let persistent = true
+/**
+ * Why storage isn't durable. Busy: the browser has the private file system, but another copy of the app (a second
+ * tab, or the old page still letting go after an update) holds the database. Unavailable: no private file system.
+ */
+let problem: 'busy' | 'unavailable' | null = null
 
 async function open() {
   const sqlite3 = await sqlite3InitModule()
-  // The pool's files can still be locked for a moment by a worker that hasn't let go (a reload after an update, a
-  // second copy of the app), so try a few times before giving up on durable storage.
-  for (let attempt = 0; ; attempt++) {
+  const hasOpfs = typeof navigator.storage?.getDirectory === 'function' && 'FileSystemSyncAccessHandle' in self
+  // The pool's files can be locked for a few seconds by a page that hasn't let go (a reload after an update, a second
+  // copy of the app), so keep trying, a little longer each time, before giving up on durable storage.
+  let lastError: unknown = null
+  for (let attempt = 0; hasOpfs && attempt < 8; attempt++) {
     try {
       const pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'bible' })
       db = new pool.OpfsSAHPoolDb('/bible.sqlite3')
       break
     } catch (e) {
-      if (attempt < 3) {
-        await new Promise((r) => setTimeout(r, 300))
-        continue
-      }
-      console.warn('OPFS unavailable, using memory', e)
-      persistent = false
-      db = new sqlite3.oo1.DB(':memory:')
-      break
+      lastError = e
+      await new Promise((r) => setTimeout(r, Math.min(250 * (attempt + 1), 1000)))
     }
   }
-  db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = TRUNCATE;')
+  if (!db) {
+    console.warn('OPFS unavailable, using memory', lastError)
+    persistent = false
+    problem = hasOpfs ? 'busy' : 'unavailable'
+    db = new sqlite3.oo1.DB(':memory:')
+  }
+  // Every commit is written through before it returns (rollback journal, full sync): a note saved is on disk, even
+  // if iOS ends the app a moment later.
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = TRUNCATE; PRAGMA synchronous = FULL;')
+  const version = Number(one<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0)
+  // SCHEMA is always the newest shape and creates what's missing; a file from an older version is brought up to date
+  // step by step, all or nothing. A file from a newer version of the app is left as it is.
   db.exec(SCHEMA)
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+  if (version >= 1 && version < SCHEMA_VERSION) {
+    tx(() => {
+      for (let v = version + 1; v <= SCHEMA_VERSION; v++) if (MIGRATIONS[v]) db.exec(MIGRATIONS[v])
+    })
+  }
+  if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
 }
 
 const ready = open()
@@ -154,7 +171,13 @@ const STUDY = ['passages', 'passage_tags', 'tags', 'note_refs']
 export const api = {
   async status() {
     await ready
-    return { persistent }
+    return { persistent, problem }
+  },
+
+  /** SQLite's own check of the database file: true when it's sound. Run once in a while, off the startup path. */
+  async healthy() {
+    await ready
+    return all<{ quick_check: string }>('PRAGMA quick_check(1)')[0]?.quick_check === 'ok'
   },
 
   /** Raw read-only query, for anything not worth its own method. */

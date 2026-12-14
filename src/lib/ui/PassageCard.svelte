@@ -3,6 +3,7 @@
   // card by tapping it; references in it link to their verses. On the Notes tab the owner's words lead and the
   // scripture follows, shorter. A note on its own (no verses) has nothing to open.
   import { Ellipsis } from '@lucide/svelte'
+  import { draftFor } from '../drafts'
   import NoteEditor from './NoteEditor.svelte'
   import LinkedNote from './LinkedNote.svelte'
   import Menu, { type MenuItem } from './Menu.svelte'
@@ -70,7 +71,7 @@
   </header>
   {#if noteFirst}
     {#if editing}
-      <NoteEditor initial={range.note} large highlightLinks={settings.value.noteLinks} oncancel={() => (editing = false)} onsave={(t) => { editing = false; db.updateNote(range.id, t) }} />
+      <NoteEditor initial={range.note} draft={draftFor({ book: range.book, chapter: range.chapter, start: range.verseStart, end: range.verseEnd, passageId: range.id })} large highlightLinks={settings.value.noteLinks} oncancel={() => (editing = false)} onsave={(t) => { editing = false; db.updateNote(range.id, t) }} />
     {:else if range.note.trim()}
       <div class="note" role="button" tabindex="0" onclick={() => (editing = true)} onkeydown={() => {}}>
         <LinkedNote text={range.note} links={settings.value.noteLinks} onopen={(r) => onopen(r.book, r.chapter, r.verseStart || 1, r.verseEnd || undefined)} />
@@ -85,7 +86,7 @@
   {/if}
   {#if !noteFirst}
     {#if editing}
-      <NoteEditor initial={range.note} highlightLinks={settings.value.noteLinks} oncancel={() => (editing = false)} onsave={(t) => { editing = false; db.updateNote(range.id, t) }} />
+      <NoteEditor initial={range.note} draft={draftFor({ book: range.book, chapter: range.chapter, start: range.verseStart, end: range.verseEnd, passageId: range.id })} highlightLinks={settings.value.noteLinks} oncancel={() => (editing = false)} onsave={(t) => { editing = false; db.updateNote(range.id, t) }} />
     {:else if range.note.trim()}
       <div class="note small" role="button" tabindex="0" onclick={() => (editing = true)} onkeydown={() => {}}>
         <LinkedNote text={range.note} links={settings.value.noteLinks} onopen={(r) => onopen(r.book, r.chapter, r.verseStart || 1, r.verseEnd || undefined)} />

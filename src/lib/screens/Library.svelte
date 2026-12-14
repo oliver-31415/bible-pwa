@@ -133,7 +133,7 @@
     <div class="cards">
       {#if writing}
         <div class="card new">
-          <NoteEditor large highlightLinks={settings.value.noteLinks} oncancel={() => (writing = false)} onsave={(t) => { writing = false; db.addNote(0, 0, 0, 0, t) }} />
+          <NoteEditor large draft={{ key: 'free' }} highlightLinks={settings.value.noteLinks} oncancel={() => (writing = false)} onsave={(t) => { writing = false; db.addNote(0, 0, 0, 0, t) }} />
         </div>
       {/if}
       {#if notes && notes.length === 0 && !writing}

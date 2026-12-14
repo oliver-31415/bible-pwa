@@ -164,3 +164,11 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
     with a tick on the right, icons on the right, and red for destructive items. An optional `detail` line holds a
     Bible's full name.
   - Android: a shared AppMenu and AppMenuItem replace every DropdownMenu.
+
+## Storage safety (iOS)
+- Note drafts are kept in localStorage while typing (400ms after a pause, immediately when the app is hidden), so iOS killing the app no longer loses them. On next start a toast offers to reopen the draft.
+- The database worker retries the OPFS lock (another tab, or a reload after an update) before falling back, and tells the user instead of silently running in memory.
+- Writes use synchronous=FULL; schema changes go through MIGRATIONS keyed by user_version.
+- A weekly quick_check warns if the database is damaged and points to Back Up.
+- Settings › Backup says how much is stored and whether the system may clear it.
+- Fixed: every toast action button threw (it read nav.toast after clearing it).

@@ -71,6 +71,15 @@
       // Private browsing.
     }
   }
+  // How much the app keeps on this device, and whether the browser has promised not to clear it under pressure.
+  let stored = $state('')
+  onMount(async () => {
+    const [estimate, kept] = await Promise.all([navigator.storage?.estimate?.().catch(() => null), navigator.storage?.persisted?.().catch(() => false)])
+    const mb = estimate?.usage ? `${Math.max(1, Math.round(estimate.usage / 1e6))} MB` : null
+    stored = kept
+      ? ` Stored on this device${mb ? ` (${mb})` : ''}, protected from being cleared.`
+      : ` Stored on this device${mb ? ` (${mb})` : ''}. The system may clear it if space runs very low, so back up now and then.`
+  })
   const backedUp = $derived(lastBackup ? `Last backed up ${new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(lastBackup)}. ` : '')
 
   async function restore(file: File) {
@@ -185,7 +194,7 @@
     <Row title="Keep Screen On" subtitle="The phone won’t lock while the app is open">{#snippet trailing()}<Toggle checked={s.keepAwake} label="Keep screen on" onchange={(v) => settings.update({ keepAwake: v })} />{/snippet}</Row>
   </Group>
 
-  <Group header="Backup" footer="{backedUp}Your topics, notes and highlights, in the same format as the Android app. Bibles aren’t included; add them again from their files.">
+  <Group header="Backup" footer="{backedUp}Your topics, notes and highlights, in the same format as the Android app. Bibles aren’t included; add them again from their files.{stored}">
     <Row title="Back Up" tinted onclick={backup}>
       {#snippet leading()}<Upload size={20} strokeWidth={2} />{/snippet}
     </Row>

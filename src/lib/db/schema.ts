@@ -3,6 +3,13 @@
 
 export const SCHEMA_VERSION = 1
 
+/**
+ * How to bring a database file up from an older version: MIGRATIONS[n] takes version n - 1 to n (ALTER TABLE …), run
+ * in one transaction at startup. SCHEMA itself always describes the newest version, for new files. Bump
+ * SCHEMA_VERSION with each entry.
+ */
+export const MIGRATIONS: Record<number, string> = {}
+
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS translations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

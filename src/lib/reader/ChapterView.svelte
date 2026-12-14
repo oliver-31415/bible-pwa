@@ -129,6 +129,7 @@
   import { nav } from '../nav.svelte'
   import { getBook } from '../data/books'
   import { BookOpen } from '@lucide/svelte'
+  import { draftFor } from '../drafts'
   import NoteEditor from '../ui/NoteEditor.svelte'
   import LinkedNote from '../ui/LinkedNote.svelte'
   import type { FoundReference } from '../types'
@@ -757,6 +758,7 @@
                 highlightLinks={s.noteLinks}
                 extraLabel="Topics"
                 onextra={() => { editingId = null; editingSeed = null; ontopicsfor(p.passage.verseStart, p.passage.verseEnd, p.passage.id) }}
+                draft={draftFor({ book, chapter, start: p.passage.verseStart, end: p.passage.verseEnd, passageId: p.passage.id })}
                 oncancel={() => { editingId = null; editingSeed = null }}
                 onsave={(t) => { editingId = null; editingSeed = null; db.updateNote(p.passage.id, t) }}
               />
@@ -778,6 +780,7 @@
           highlightLinks={s.noteLinks}
           extraLabel="Topics"
           onextra={() => { ondraftdone(); ontopicsfor(row.start, row.end) }}
+          draft={draftFor({ book, chapter, start: row.start, end: row.end })}
           oncancel={ondraftdone}
           onsave={(t) => { ondraftdone(); db.addNote(book, chapter, row.start, row.end, t) }}
         />

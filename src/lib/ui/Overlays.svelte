@@ -51,7 +51,8 @@
       <span>{nav.toast.text}</span>
       {#if nav.toast.action}
         {@const action = nav.toast.action}
-        <button onclick={() => { nav.toast = null; action.run() }}>{action.label}</button>
+        <!-- The action is read before the toast is cleared: `action` follows nav.toast, which is null after. -->
+        <button onclick={() => { const run = action.run; nav.toast = null; run() }}>{action.label}</button>
       {/if}
     </div>
   {/key}

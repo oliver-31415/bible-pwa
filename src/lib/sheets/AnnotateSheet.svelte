@@ -5,6 +5,7 @@
   import { onMount } from 'svelte'
   import { Plus, Check } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
+  import { clearDraft, draftFor } from '../drafts'
   import NoteEditor from '../ui/NoteEditor.svelte'
   import { primeKeyboard } from '../keyboard'
   import { db } from '../db/client.svelte'
@@ -30,6 +31,7 @@
   let note = $state('')
 
   let others = $state<PassageWithTags[]>([])
+  const noteDraft = $derived(draftFor({ book: r.book, chapter: r.chapter, start, end, passageId: passage?.passage.id }))
 
   onMount(async () => {
     tags = await db.tagsByRecent()
@@ -107,7 +109,8 @@
   }
 </script>
 
-<Sheet bind:this={sheet} {onclose} full {dirty}>
+<!-- Closing (saved or discarded) lets the kept draft go; it stays only if the app is ended with the sheet open. -->
+<Sheet bind:this={sheet} onclose={() => { clearDraft(noteDraft.key); onclose() }} full {dirty}>
   {#snippet header()}
     <div class="top">
       <button class="pressable" onclick={() => sheet.dismiss()}>Cancel</button>
@@ -152,6 +155,7 @@
       <NoteEditor
         initial={passage?.passage.note ?? ''}
         bind:text={note}
+        draft={noteDraft}
         buttons={false}
         large
         autofocus={!!r.focusNote}

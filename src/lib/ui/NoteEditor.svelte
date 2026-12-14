@@ -3,6 +3,7 @@
   // link colour as you type (a mirrored layer behind a transparent textarea), so you know they'll link.
   import { onMount } from 'svelte'
   import { findNoteLinks } from '../data/noteLinks'
+  import { clearDraft, loadDraft, saveDraft, type Draft } from '../drafts'
 
   let {
     initial = '',
@@ -18,6 +19,7 @@
     autofocus = true,
     buttons = true,
     text = $bindable(startText),
+    draft,
   }: {
     initial?: string
     /** Starting content when different from the saved `initial` text (e.g. seeded from a word card). */
@@ -36,7 +38,33 @@
     /** False where the form's own bar holds Cancel and Save (a sheet). */
     buttons?: boolean
     text?: string
+    /** Keeps unsaved text on the device as it's typed, and brings it back here if the app was closed meanwhile. */
+    draft?: Draft
   } = $props()
+  let restored = $state(false)
+
+  // Kept a moment after typing pauses, and at once when the app goes to the background; dropped when the text is
+  // back to what's saved.
+  function keep() {
+    if (!draft) return
+    if (text !== initial && text.trim()) saveDraft(draft, text)
+    else clearDraft(draft.key)
+  }
+  $effect(() => {
+    void text
+    if (!draft) return
+    const id = setTimeout(keep, 400)
+    return () => clearTimeout(id)
+  })
+  $effect(() => {
+    const hidden = () => document.visibilityState === 'hidden' && keep()
+    document.addEventListener('visibilitychange', hidden)
+    return () => document.removeEventListener('visibilitychange', hidden)
+  })
+  function finish(then: () => void) {
+    if (draft) clearDraft(draft.key)
+    then()
+  }
   let area: HTMLTextAreaElement
   let mirror: HTMLDivElement
 
@@ -66,6 +94,11 @@
   })
 
   onMount(() => {
+    const kept = draft ? loadDraft(draft.key) : null
+    if (kept != null && kept !== text && kept !== initial) {
+      text = kept
+      restored = true
+    }
     grow()
     if (!autofocus) return
     area.focus({ preventScroll: true })
@@ -90,11 +123,12 @@
       rows="2"
     ></textarea>
   </div>
+  {#if restored}<p class="restored">Your unsaved draft, kept while the app was closed.</p>{/if}
   {#if buttons}<div class="buttons">
     {#if extraLabel}<button class="pressable tint" onclick={onextra}>{extraLabel}</button>{/if}
     <span class="spacer"></span>
-    <button class="pressable tint" onclick={oncancel}>Cancel</button>
-    <button class="pressable tint strong" disabled={!canSave} onclick={() => onsave(text.trim())}>Save</button>
+    <button class="pressable tint" onclick={() => finish(oncancel)}>Cancel</button>
+    <button class="pressable tint strong" disabled={!canSave} onclick={() => finish(() => onsave(text.trim()))}>Save</button>
   </div>{/if}
 </div>
 
@@ -136,4 +170,5 @@
   .buttons button { font: var(--t-body); padding: 6px 0; }
   .strong { font-weight: 600 !important; }
   .spacer { flex: 1; }
+  .restored { margin: 6px 2px 0; font: var(--t-footnote); color: var(--label-2); }
 </style>

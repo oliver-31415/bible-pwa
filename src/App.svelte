@@ -7,6 +7,7 @@
   import { reader } from './lib/reader.svelte'
   import { db } from './lib/db/client.svelte'
   import { applyTheme, setStatusBar, settings } from './lib/settings.svelte'
+  import { latestDraft } from './lib/drafts'
   import Reader from './lib/reader/Reader.svelte'
   import Welcome from './lib/screens/Welcome.svelte'
   import Library from './lib/screens/Library.svelte'
@@ -50,17 +51,57 @@
     reader.start()
     // Ask the browser to keep the database through storage pressure; installed web apps are usually granted it.
     navigator.storage?.persist?.()
-    const { persistent } = await db.status()
+    const { persistent, problem } = await db.status()
     if (!persistent) {
-      nav.confirm({
-        title: 'Storage isn’t available',
-        message: 'This browser won’t let the app keep data (a private window, perhaps), so nothing you add will be kept.',
-        actions: [{ label: 'OK', role: 'cancel' }],
-      })
+      nav.confirm(
+        problem === 'busy'
+          ? {
+              title: 'Bible is open somewhere else',
+              message: 'Another copy of the app (another tab or window) is using your data. Close it, then try again. Until then nothing you add here will be kept.',
+              actions: [{ label: 'Not Now', role: 'cancel' }, { label: 'Try Again', run: () => location.reload() }],
+            }
+          : {
+              title: 'Storage isn’t available',
+              message: 'This browser won’t let the app keep data (a private window, perhaps), so nothing you add will be kept.',
+              actions: [{ label: 'OK', role: 'cancel' }],
+            },
+      )
       return
     }
     remindBackup()
+    checkHealth()
+    offerDraft()
   })
+
+  /** A note being written when iOS ended the app: offer it back, in the editor it was in. */
+  function offerDraft() {
+    const d = latestDraft()
+    if (!d) return
+    const w = d.where
+    setTimeout(() => nav.say('Your unsaved note was kept', {
+      label: 'Open',
+      run: () => {
+        reader.jumpTo(w.book, w.chapter, w.start, false, w.end)
+        nav.open({ kind: 'annotate', book: w.book, chapter: w.chapter, start: w.start, end: w.end, passageId: w.passageId, focusNote: true })
+      },
+    }), 1500)
+  }
+
+  /** Once a week, after startup settles, SQLite checks the database file; if it's damaged, say so while the notes can still be saved. */
+  function checkHealth() {
+    const last = Number(localStorage.getItem('bible.healthChecked') ?? 0)
+    if (Date.now() - last < 7 * 24 * 3600 * 1000) return
+    setTimeout(async () => {
+      const ok = await db.healthy().catch(() => true)
+      localStorage.setItem('bible.healthChecked', String(Date.now()))
+      if (ok) return
+      nav.confirm({
+        title: 'Your data may be damaged',
+        message: 'The app found a problem in its storage. Back up your notes now, then remove and re-add your Bibles if anything looks wrong.',
+        actions: [{ label: 'Later', role: 'cancel' }, { label: 'Back Up', run: () => nav.push({ kind: 'settings' }) }],
+      })
+    }, 8000)
+  }
 
   /** One quiet reminder when there are notes and no backup for a month: they exist nowhere else. */
   async function remindBackup() {
