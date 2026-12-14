@@ -10,7 +10,7 @@ export type Screen =
   | { kind: 'topic'; tagId: number }
   | { kind: 'search'; query?: string }
   | { kind: 'settings' }
-  | { kind: 'atlas'; book?: number; chapter?: number; place?: string; places?: string[]; title?: string }
+  | { kind: 'atlas'; book?: number; chapter?: number; place?: string; places?: string[]; title?: string; journey?: string; stop?: number; era?: number }
 
 export interface OriginalUsesState {
   strongs: string[]
@@ -70,6 +70,11 @@ class Nav {
    * last one where it was, as Android's back swipe does; iOS shows the same idea as "‹ App" in the status bar.
    */
   trail = $state<SheetRequest[]>([])
+  /**
+   * A screen left to read a verse (a journey or place in the atlas), which the reader's breadcrumb reopens as it was.
+   * Going anywhere else lets it go.
+   */
+  back = $state<{ screen: Screen; label: string } | null>(null)
   /** The verse the open study sheet has stepped to with its arrows; the reader keeps it selected and in view. */
   studyVerse = $state<number | null>(null)
   /** Pending in-place note draft requested from a sheet (e.g. "Add to note" in the word card). */
@@ -103,6 +108,7 @@ class Nav {
   push(screen: Screen) {
     // A new screen covers the reader, so the sheet over it goes (the undimmed study sheet would sit on top).
     this.sheet = null
+    this.back = null
     this.stack = [...this.stack, screen]
     history.pushState({ depth: this.stack.length }, '')
   }

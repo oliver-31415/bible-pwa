@@ -119,9 +119,13 @@
     [-1, 0, 1].map((o) => ({ o, ref: chapters[index + o] as ChapterRef | undefined })).filter((p) => p.ref),
   )
 
-  /** The breadcrumb: back to the sheet left behind (study notes or an original word's Every-use list). */
+  /** The breadcrumb: back to the sheet left behind (study notes or an original word's Every-use list), or the atlas. */
   function backToStudy() {
     const last = nav.trail[nav.trail.length - 1]
+    if (!last) {
+      if (nav.back) nav.push(nav.back.screen)
+      return
+    }
     nav.trail = nav.trail.slice(0, -1)
     if (last.kind === 'study' && last.ref) reader.jumpTo(last.ref.book, last.ref.chapter, last.place?.verse ?? last.start, false)
     nav.open(last)
@@ -129,7 +133,7 @@
 
   const crumb = $derived.by(() => {
     const last = nav.trail[nav.trail.length - 1]
-    if (!last) return null
+    if (!last) return nav.back ? { text: nav.back.label, font: null, lang: undefined } : null
     if (last.kind === 'original' && last.uses) {
       const hebrew = last.uses.strongs[0]?.startsWith('H')
       return { text: last.uses.lemma, font: hebrew ? "'Ezra SIL', serif" : "'Gentium Plus', serif", lang: hebrew ? 'he' : 'el' }
@@ -317,7 +321,7 @@
   ])
 
   const translationItems = $derived(
-    (reader.translations ?? []).map((x) => ({ label: `${x.abbreviation} · ${x.name}`, checked: x.id === t?.id, run: () => reader.selectTranslation(x.id) })),
+    (reader.translations ?? []).map((x) => ({ label: x.abbreviation, detail: x.name, checked: x.id === t?.id, run: () => reader.selectTranslation(x.id) })),
   )
 </script>
 

@@ -180,7 +180,7 @@
       {:else if screen.kind === 'topic'}<TopicScreen tagId={screen.tagId} />
       {:else if screen.kind === 'search'}<SearchScreen query={screen.query} />
       {:else if screen.kind === 'settings'}<SettingsScreen />
-      {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} places={screen.places} title={screen.title} />
+      {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} places={screen.places} title={screen.title} journey={screen.journey} stop={screen.stop} era={screen.era} />
       {/if}
     </div>
   {/each}

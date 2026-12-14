@@ -1,6 +1,8 @@
 <script lang="ts" module>
   export interface MenuItem {
     label: string
+    /** A second, smaller line under the label (a Bible's full name). */
+    detail?: string
     icon?: import('svelte').Component<{ size?: number; strokeWidth?: number }>
     checked?: boolean
     destructive?: boolean
@@ -9,8 +11,9 @@
 </script>
 
 <script lang="ts">
-  // An iOS pull-down menu: a blurred rounded panel that springs from its button, with hairline-separated rows,
-  // a checkmark on the current choice and icons on the right, as UIMenu draws them.
+  // A pull-down menu in the app's one dropdown style (the same as Search's filter pills, FilterDropdown): a solid
+  // rounded panel just off its button, compact rounded rows, the current choice tinted with a tick on the right,
+  // and icons on the right.
   import type { Snippet } from 'svelte'
   import { Check } from '@lucide/svelte'
 
@@ -33,8 +36,8 @@
     const below = innerHeight - r.bottom
     const up = below < items.length * 45 + 22 && r.top > below
     const room = Math.max(120, (up ? r.top : below) - 22)
-    const left = Math.max(16, Math.min(r.left, innerWidth - 266))
-    pos = { top: r.bottom + 6, bottom: innerHeight - r.top + 6, left, right: innerWidth - r.right, up, room }
+    const left = Math.max(12, Math.min(r.left, innerWidth - 242))
+    pos = { top: r.bottom + 8, bottom: innerHeight - r.top + 8, left, right: innerWidth - r.right, up, room }
     open = !open
   }
 
@@ -64,6 +67,7 @@
   <div class="veil" use:portal onclick={() => (open = false)} aria-hidden="true"></div>
   <div
     class="menu"
+    class:up={pos.up}
     use:portal
     role="menu"
     style:top={pos.up ? undefined : `${pos.top}px`}
@@ -75,10 +79,9 @@
   >
     {#if header}<div class="header" role="presentation">{header}</div>{/if}
     {#each items as item}
-      <button role="menuitem" class:destructive={item.destructive} onclick={() => choose(item)}>
-        <span class="check">{#if item.checked}<Check size={17} strokeWidth={2.6} />{/if}</span>
-        <span class="label">{item.label}</span>
-        {#if item.icon}<item.icon size={19} strokeWidth={1.9} />{/if}
+      <button role="menuitem" class="row" class:checked={item.checked} class:destructive={item.destructive} onclick={() => choose(item)}>
+        <span class="label">{item.label}{#if item.detail}<small>{item.detail}</small>{/if}</span>
+        {#if item.checked}<Check size={18} strokeWidth={2.6} />{:else if item.icon}<item.icon size={19} strokeWidth={1.9} />{/if}
       </button>
     {/each}
   </div>
@@ -90,42 +93,51 @@
   .menu {
     position: fixed;
     z-index: 61;
-    min-width: 250px;
-    max-width: calc(100vw - 32px);
-    border-radius: 13px;
+    box-sizing: border-box;
+    min-width: 230px;
+    max-width: calc(100vw - 24px);
+    padding: 6px;
+    border-radius: 16px;
     overflow: hidden auto;
     overscroll-behavior: contain;
-    background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
-    -webkit-backdrop-filter: blur(40px) saturate(180%);
-    backdrop-filter: blur(40px) saturate(180%);
-    box-shadow: 0 10px 50px rgba(0, 0, 0, 0.25), 0 0 0 0.5px var(--separator);
-    transform: translateZ(0);
-    animation: pop 0.32s var(--ease-ios);
+    background: var(--bg-elevated);
+    box-shadow: 0 0 0 0.5px var(--separator), 0 14px 36px rgba(0, 0, 0, 0.18), 0 3px 8px rgba(0, 0, 0, 0.08);
+    --ink: var(--tint);
+    animation: drop 0.2s var(--ease-ios);
   }
-  @keyframes pop {
-    from { transform: translateZ(0) scale(0.6); opacity: 0; }
-    to { transform: translateZ(0) scale(1); opacity: 1; }
+  :global([data-theme='dark']) .menu {
+    box-shadow: 0 0 0 0.5px var(--separator), 0 14px 36px rgba(0, 0, 0, 0.55);
+    --ink: color-mix(in srgb, var(--tint) 65%, white);
   }
-  .menu button {
+  @keyframes drop {
+    from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  }
+  .menu.up { animation-name: rise; }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  }
+  .row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     width: 100%;
     min-height: 44px;
-    padding: 11px 16px 11px 8px;
+    padding: 6px 12px;
+    border-radius: 10px;
     font: var(--t-body);
     text-align: left;
     color: var(--label);
   }
-  .menu button + button { box-shadow: 0 -0.5px 0 var(--separator); }
-  .menu button:active { background: var(--fill-2); }
-  .menu button.destructive { color: var(--red); }
+  .row:active { background: var(--fill-2); }
+  .row.checked { color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--tint) 10%, transparent); }
+  .row.destructive { color: var(--red); }
+  .row :global(svg) { flex: none; }
+  .row:not(.checked):not(.destructive) :global(svg) { color: var(--label-2); }
   .header {
-    padding: 9px 16px 7px;
+    padding: 8px 12px 6px;
     font: var(--t-footnote);
     color: var(--label-2);
-    box-shadow: 0 0.5px 0 var(--separator);
   }
-  .check { width: 20px; display: grid; place-items: center; flex: none; }
-  .label { flex: 1; }
+  .label { flex: 1; display: flex; flex-direction: column; }
+  .label small { font: var(--t-footnote); font-weight: 400; color: var(--label-2); }
 </style>

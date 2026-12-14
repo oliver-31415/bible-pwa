@@ -143,3 +143,24 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
   - Critical: when each book was written, by modern scholarship.
   - Events: when each book's story begins. Genesis starts at Creation, Luke and Matthew at the births, and the
     letters come when they were sent.
+
+## Round 6: journeys, Back, and one dropdown style
+
+- **Journeys list**:
+  - Search across titles, people, stop names and summaries.
+  - Pills: Era (starts at the map's era), Who (Individuals, Groups, Armies), and Sort (By era in groups, A–Z ignoring
+    "The", Most stops).
+  - When not sorted by era, each row names its era. "No journeys match." covers an empty result.
+- **Stop verse** shows three lines, then "Show all" to unfold it in place, or tap the verse itself.
+- **Back from a verse read in the atlas**:
+  - PWA: the reader's breadcrumb ("‹ Paul's first journey" or "‹ Jerusalem") reopens the atlas at that journey and
+    stop, or that place, in the same era.
+  - Android: opening a verse from Search, Library, a topic, the atlas or Every use puts the reader over that screen,
+    so Back returns to it as it was. Opening a screen already further down the stack trims it, so the stack stays
+    short. The reader also remembers jumps made in it (the navigator, cross-references, links), and Back retraces
+    them before leaving. Selections and sheets still take Back first.
+- **One dropdown style everywhere**:
+  - PWA: Menu.svelte now draws like FilterDropdown. It has a solid 16px panel, rounded 44px rows, the choice tinted
+    with a tick on the right, icons on the right, and red for destructive items. An optional `detail` line holds a
+    Bible's full name.
+  - Android: a shared AppMenu and AppMenuItem replace every DropdownMenu.

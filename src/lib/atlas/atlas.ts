@@ -562,3 +562,36 @@ export function loadGeo(): Promise<AtlasGeo> {
   }
   return geoPromise
 }
+
+/** Which journeys the Journeys list shows: anyone's, one person's, a group's, or an army's. */
+export type JourneyKind = 'any' | 'person' | 'group' | 'army'
+
+/** How the Journeys list is ordered: by era (grouped, in the data's order within one), A–Z, or most stops first. */
+export type JourneyOrder = 'era' | 'az' | 'stops'
+
+/**
+ * The journeys matching `query` (every word found in the title, who, summary or a stop's name, accents and case
+ * ignored), in era `period` (-1 for all) and of `kind`, in `order`.
+ */
+export function findJourneys(
+  journeys: readonly Journey[],
+  { query = '', period = -1, kind = 'any', order = 'era' }: { query?: string; period?: number; kind?: JourneyKind; order?: JourneyOrder },
+): Journey[] {
+  const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'")
+  const words = fold(query).match(/[\p{L}\p{N}']+/gu) ?? []
+  const found = journeys
+    .map((j, i) => ({ j, i }))
+    .filter(({ j }) => (period < 0 || j.period === period) && (kind === 'any' || j.kind === kind))
+    .filter(({ j }) => {
+      if (words.length === 0) return true
+      const text = fold([j.title, j.who, j.summary, ...j.named.map((s) => s.place.name)].join(' '))
+      return words.every((w) => text.includes(w))
+    })
+  const title = (j: Journey) => j.title.replace(/^the\s+/i, '')
+  found.sort((a, b) =>
+    order === 'az' ? title(a.j).localeCompare(title(b.j))
+    : order === 'stops' ? b.j.named.length - a.j.named.length || a.i - b.i
+    : a.j.period - b.j.period || a.i - b.i,
+  )
+  return found.map((x) => x.j)
+}

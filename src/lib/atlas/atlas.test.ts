@@ -169,3 +169,30 @@ describe('atlas journeys and Apocrypha exclusion', () => {
     expect(ids.size).toBe(journeys.length)
   })
 })
+
+describe('finding journeys', async () => {
+  const { findJourneys } = await import('./atlas')
+  const titles = (js: { title: string }[]) => js.map((j) => j.title)
+
+  it('searches titles, people and stops, and filters by era and kind', () => {
+    expect(titles(findJourneys(atlas.journeys, { query: 'paul' }))).toContain('Paul’s voyage to Rome')
+    // A stop's name finds the journeys through it.
+    expect(findJourneys(atlas.journeys, { query: 'emmaus' }).map((j) => j.id).length).toBeGreaterThan(0)
+    const armies = findJourneys(atlas.journeys, { kind: 'army' })
+    expect(armies.length).toBeGreaterThan(0)
+    expect(armies.every((j) => j.kind === 'army')).toBe(true)
+    const church = atlas.periods.findIndex((p) => p.id === 'church')
+    expect(findJourneys(atlas.journeys, { period: church }).every((j) => j.period === church)).toBe(true)
+    expect(findJourneys(atlas.journeys, { query: 'zzzz' })).toEqual([])
+  })
+
+  it('orders by era, A–Z ignoring "The", or most stops', () => {
+    const byEra = findJourneys(atlas.journeys, {})
+    expect(byEra.map((j) => j.period)).toEqual([...byEra.map((j) => j.period)].sort((a, b) => a - b))
+    const az = titles(findJourneys(atlas.journeys, { order: 'az' }))
+    expect(az.indexOf('Abraham’s journey from Ur')).toBeLessThan(az.indexOf('The Exodus from Egypt'))
+    expect(az.indexOf('The Exodus from Egypt')).toBeLessThan(az.indexOf('Jacob to Haran and back'))
+    const stops = findJourneys(atlas.journeys, { order: 'stops' }).map((j) => j.named.length)
+    expect(stops).toEqual([...stops].sort((a, b) => b - a))
+  })
+})

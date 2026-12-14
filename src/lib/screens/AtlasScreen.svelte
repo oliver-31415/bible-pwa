@@ -18,7 +18,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Group from '../ui/Group.svelte'
   import Row from '../ui/Row.svelte'
-  import Segmented from '../ui/Segmented.svelte'
+  import FilterDropdown, { type FilterChoice } from '../ui/FilterDropdown.svelte'
   import { nav } from '../nav.svelte'
   import { reader } from '../reader.svelte'
   import { settings } from '../settings.svelte'
@@ -33,6 +33,9 @@
     type AtlasGeo,
     type Journey,
     type Place,
+    findJourneys,
+    type JourneyKind,
+    type JourneyOrder,
   } from '../atlas/atlas'
   import {
     JourneyRoute,
@@ -57,7 +60,10 @@
     place: startPlace,
     places: startPlaces,
     title: startTitle,
-  }: { book?: number; chapter?: number; place?: string; places?: string[]; title?: string } = $props()
+    journey: startJourney,
+    stop: startStop,
+    era: startEra,
+  }: { book?: number; chapter?: number; place?: string; places?: string[]; title?: string; journey?: string; stop?: number; era?: number } = $props()
 
   // Register navigation title and status bar tone for this pushed screen.
   const depth = nav.stack.length - 1
@@ -79,7 +85,7 @@
   let loadError = $state<string | null>(null)
 
   // --- Map UI state ---
-  let period = $state(-1)
+  let period = $state(untrack(() => startEra ?? -1))
   let chapterKey = $state(untrack(() => (book && startChapter ? book * 1000 + startChapter : 0)))
   let topicIds = $state<string[] | null>(untrack(() => (startPlaces?.length ? [...new Set(startPlaces)] : null)))
   let topicTitle = $state(untrack(() => startTitle ?? ''))
@@ -87,10 +93,15 @@
   let sheetOpen = $state(untrack(() => startPlace != null))
   let alternatives = $state(false)
   let query = $state<string | null>(null)
-  let journeyId = $state<string | null>(null)
-  let step = $state(-1)
+  // Back from reading one of its verses, a journey reopens at the stop it was on.
+  let journeyId = $state<string | null>(untrack(() => startJourney ?? null))
+  let step = $state(untrack(() => startStop ?? -1))
   let journeyListOpen = $state(false)
-  let journeyScope = $state<'era' | 'all'>('all')
+  // The Journeys list's search and filters; the era starts at the map's each time the list opens.
+  let journeyEra = $state(-1)
+  let journeyKind = $state<JourneyKind>('any')
+  let journeyOrder = $state<JourneyOrder>('era')
+  let journeyQuery = $state('')
 
   // Layout measurements used to keep framed bounds clear of overlays.
   let stageEl: HTMLDivElement
@@ -314,9 +325,17 @@
     frame()
   }
 
+  /** Reads a verse, leaving a way back to the journey or place it came from. */
   function openVerse(b: number, c: number, verse: number) {
-    reader.jumpTo(b, c, verse)
+    const here = { kind: 'atlas' as const, era: period, book: chapterKey ? Math.floor(chapterKey / 1000) : undefined, chapter: chapterKey ? chapterKey % 1000 : undefined }
+    const back = journey
+      ? { screen: { ...here, journey: journey.id, stop: at }, label: journey.title }
+      : selectedPlace
+        ? { screen: { ...here, place: selectedPlace.id }, label: selectedPlace.name }
+        : null
+    reader.jumpTo(b, c, verse, back == null)
     nav.home()
+    nav.back = back
   }
 
   function openSearch() {
@@ -329,7 +348,7 @@
   }
 
   function openJourneyList() {
-    journeyScope = period >= 0 ? 'era' : 'all'
+    journeyEra = period
     journeyListOpen = true
   }
 
@@ -801,6 +820,18 @@
     stopRef = j && idx >= 0 ? (j.named[idx]?.refs[0] ?? null) : null
   })
 
+  // The stop's verse folds to three lines; [stopCut] when that hides some of it.
+  let stopOpen = $state(false)
+  let stopCut = $state(false)
+  let stopEl = $state<HTMLSpanElement>()
+  $effect(() => {
+    void stopText
+    const el = stopEl
+    stopOpen = false
+    if (!el) return
+    tick().then(() => (stopCut = el.scrollHeight > el.clientHeight + 1))
+  })
+
   $effect(() => {
     const r = stopRef
     const tid = reader.translation?.id ?? null
@@ -818,12 +849,13 @@
   })
 
   // --- Journey list grouped by era ---
+  const foundJourneys = $derived(atlas ? findJourneys(atlas.journeys, { query: journeyQuery, period: journeyEra, kind: journeyKind, order: journeyOrder }) : [])
+  /** By era: a group per era. Otherwise one list, each journey naming its era. */
   const groupedJourneys = $derived.by(() => {
     if (!atlas) return []
-    const filterEra = period >= 0 && journeyScope === 'era'
+    if (journeyOrder !== 'era') return foundJourneys.length ? [[-1, foundJourneys] as [number, Journey[]]] : []
     const map = new Map<number, Journey[]>()
-    for (const j of atlas.journeys) {
-      if (filterEra && j.period !== period) continue
+    for (const j of foundJourneys) {
       let list = map.get(j.period)
       if (!list) {
         list = []
@@ -832,6 +864,20 @@
       list.push(j)
     }
     return [...map.entries()].sort((a, b) => a[0] - b[0])
+  })
+  const journeyPills = $derived.by(() => {
+    if (!atlas) return []
+    const eras = [...new Set(atlas.journeys.map((j) => j.period))].sort((a, b) => a - b)
+    const kinds: [JourneyKind, string, string][] = [['any', 'Everyone', 'Who'], ['person', 'Individuals', 'Individuals'], ['group', 'Groups', 'Groups'], ['army', 'Armies', 'Armies']]
+    const orders: [JourneyOrder, string, string][] = [['era', 'By era', 'Sort'], ['az', 'A–Z', 'A–Z'], ['stops', 'Most stops', 'Most stops']]
+    return [
+      {
+        key: 'era', title: 'Era', label: journeyEra >= 0 ? atlas.periods[journeyEra].title : 'Era', on: journeyEra >= 0,
+        items: [{ label: 'All eras', checked: journeyEra < 0, run: () => { journeyEra = -1 } }, ...eras.map((e) => ({ label: atlas!.periods[e].title, checked: journeyEra === e, run: () => { journeyEra = e } }))] as FilterChoice[],
+      },
+      { key: 'kind', title: 'Who', label: kinds.find((k) => k[0] === journeyKind)![2], on: journeyKind !== 'any', items: kinds.map(([k, name]) => ({ label: name, checked: journeyKind === k, run: () => { journeyKind = k } })) as FilterChoice[] },
+      { key: 'order', title: 'Sort by', label: orders.find((o) => o[0] === journeyOrder)![2], on: journeyOrder !== 'era', items: orders.map(([o, name]) => ({ label: name, checked: journeyOrder === o, run: () => { journeyOrder = o } })) as FilterChoice[] },
+    ]
   })
 
   function refLabel(ref: number): string {
@@ -1099,7 +1145,11 @@
               {@const { book: sb, chapter: sc, verse: sv } = unpackRef(stopRef)}
               <div class="journey-verse">
                 {#if stopText}
-                  <p class="verse-preview reading">{stopText}</p>
+                  <!-- Three lines at first; tapping shows the whole verse (and tapping again folds it). -->
+                  <div class="verse-col">
+                    <button class="verse-tap" aria-expanded={stopOpen} onclick={() => (stopOpen = !stopOpen)}><span class="verse-preview reading" class:open={stopOpen} bind:this={stopEl}>{stopText}</span></button>
+                    {#if stopCut || stopOpen}<button class="more-btn pressable" onclick={() => (stopOpen = !stopOpen)}>{stopOpen ? 'Show less' : 'Show all'}</button>{/if}
+                  </div>
                 {:else}
                   <p class="verse-preview muted">Open {refLabel(stopRef)} in the reader</p>
                 {/if}
@@ -1308,25 +1358,25 @@
         </button>
       </div>
       <p class="sheet-sub">People, peoples and armies on the move, traced stop by stop.</p>
-      {#if period >= 0}
-        <div class="sheet-seg">
-          <Segmented
-            options={['era', 'all'] as const}
-            value={journeyScope}
-            label={(s) => (s === 'era' ? atlas!.periods[period].title : 'All Eras')}
-            onchange={(s) => (journeyScope = s)}
-          />
+      <div class="jl-search">
+        <div class="searchbar">
+          <Search size={17} strokeWidth={2.2} />
+          <input bind:value={journeyQuery} type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" placeholder="Journeys, people, places" onkeydown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()} />
+          {#if journeyQuery}<button class="clear" aria-label="Clear" onclick={() => (journeyQuery = '')}><X size={14} strokeWidth={3} /></button>{/if}
         </div>
-      {/if}
+      </div>
+      <div class="jl-filters" role="group" aria-label="Journey filters">
+        {#each journeyPills as p (p.key)}<FilterDropdown label={p.label} title={p.title} on={p.on} items={p.items} />{/each}
+      </div>
     {/snippet}
 
     <div class="journeys-body">
       {#each groupedJourneys as [pIdx, list] (pIdx)}
-        <Group header={atlas.periods[pIdx].title}>
+        <Group header={pIdx >= 0 ? atlas.periods[pIdx].title : `${list.length} ${list.length === 1 ? 'journey' : 'journeys'}`}>
           {#each list as j (j.id)}
             <Row
               title={j.title}
-              subtitle={[j.who || null, `${j.named.length} stops`].filter(Boolean).join(' · ')}
+              subtitle={[j.who || null, `${j.named.length} stops`, pIdx < 0 ? atlas.periods[j.period].title : null].filter(Boolean).join(' · ')}
               chevron
               onclick={() => openJourney(j)}
             >
@@ -1342,6 +1392,8 @@
             </Row>
           {/each}
         </Group>
+      {:else}
+        <p class="jl-none">No journeys match.</p>
       {/each}
     </div>
   </Sheet>
@@ -1681,6 +1733,26 @@
     margin-top: 2px;
   }
 
+  .verse-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .verse-preview.open {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+    overflow: visible;
+  }
+  .verse-tap { display: block; width: 100%; padding: 0; text-align: left; color: inherit; }
+  .more-btn {
+    padding: 2px 0 2px 13px;
+    font: 600 14px/18px var(--font-ui);
+    color: var(--tint);
+  }
   .verse-preview {
     flex: 1;
     margin: 0;
@@ -1762,9 +1834,6 @@
     color: var(--label-2);
   }
 
-  .sheet-seg {
-    padding: 0 16px 12px;
-  }
 
   .place-body {
     padding: 0 16px 28px;
@@ -1968,4 +2037,8 @@
   .journeys-body {
     padding: 4px 0 24px;
   }
+  .jl-search { padding: 0 16px 10px; }
+  .jl-filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 0 16px 12px; }
+  .jl-filters::-webkit-scrollbar { display: none; }
+  .jl-none { font: var(--t-subhead); color: var(--label-2); text-align: center; margin: 32px 16px; }
 </style>
