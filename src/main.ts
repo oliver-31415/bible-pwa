@@ -16,10 +16,10 @@ export default app
 if (import.meta.env.DEV) {
   import('./lib/nav.svelte').then(({ nav }) => {
     const w = window as unknown as {
-      __import: (f: File) => void
+      __import: (f: File | File[]) => void
       __atlas: (opts?: { book?: number; chapter?: number; place?: string }) => void
     }
-    w.__import = (file) => nav.open({ kind: 'import', file })
+    w.__import = (f) => nav.open({ kind: 'import', files: Array.isArray(f) ? f : [f] })
     w.__atlas = (opts = {}) => nav.push({ kind: 'atlas', ...opts })
   })
 }

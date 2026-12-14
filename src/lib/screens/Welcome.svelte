@@ -6,8 +6,8 @@
 
 <div class="welcome">
   <h1>Add a Bible to start reading</h1>
-  <p>Import the EPUB of a translation you own, such as the ESV or NIV. It stays on this device.</p>
-  <ImportButton row={false} onpick={(file) => nav.open({ kind: 'import', file })}>
+  <p>Import the EPUB of a translation you own, such as the ESV or NIV. You can pick several at once. They stay on this device.</p>
+  <ImportButton row={false} onpickall={(files) => nav.open({ kind: 'import', files })}>
     <span class="button">Add Bible</span>
   </ImportButton>
 </div>

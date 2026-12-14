@@ -68,11 +68,47 @@ export type ImportState =
   | { stage: 'done'; abbreviation: string }
   | { stage: 'failed'; message: string }
 
+/** One Bible in a batch: picked several at once, they import one after another. */
+export type ImportItem = {
+  file: File
+  abbreviation: string
+  name: string
+  status: 'waiting' | 'running' | 'done' | 'failed'
+  message?: string
+}
+
 class Importer {
   state = $state<ImportState>({ stage: 'idle' })
+  items = $state<ImportItem[]>([])
+
+  /** Imports each Bible in turn. One that can't be read is marked and skipped; the rest still import. */
+  async runAll(jobs: { file: File; abbreviation: string; name: string }[]) {
+    if (this.state.stage === 'running' || jobs.length === 0) return
+    this.items = jobs.map((j) => ({ ...j, status: 'waiting' }))
+    let failed: string | null = null
+    for (const item of this.items) {
+      item.status = 'running'
+      try {
+        await this.one(item.file, item.abbreviation, item.name)
+        item.status = 'done'
+      } catch (e) {
+        console.error(e)
+        item.status = 'failed'
+        item.message = e instanceof BibleFormatError ? e.message : `Import failed: ${(e as Error)?.message ?? e}`
+        failed = item.message
+      }
+    }
+    const done = this.items.filter((i) => i.status === 'done')
+    this.state = done.length > 0
+      ? { stage: 'done', abbreviation: done.map((i) => i.abbreviation).join(', ') }
+      : { stage: 'failed', message: failed ?? 'Import failed.' }
+  }
 
   async run(file: File, abbreviation: string, name: string) {
-    if (this.state.stage === 'running') return
+    return this.runAll([{ file, abbreviation, name }])
+  }
+
+  private async one(file: File, abbreviation: string, name: string) {
     const set = (step: string, progress: number) => (this.state = { stage: 'running', abbreviation, step, progress })
     set('Reading', 0)
     let id: number | null = null
@@ -85,20 +121,18 @@ class Importer {
       await stitchMaps(id, bytes, parsed, (p) => set('Drawing maps', 0.9 + p * 0.1))
       set('Building search', 1)
       await db.finishImport()
-      this.state = { stage: 'done', abbreviation }
     } catch (e) {
-      console.error(e)
       // Nothing half-imported stays behind to block trying again under the same name.
       if (id != null) await db.deleteTranslation(id).catch(() => {})
-      this.state = {
-        stage: 'failed',
-        message: e instanceof BibleFormatError ? e.message : `Import failed: ${(e as Error)?.message ?? e}`,
-      }
+      throw e
     }
   }
 
   reset() {
-    if (this.state.stage !== 'running') this.state = { stage: 'idle' }
+    if (this.state.stage !== 'running') {
+      this.state = { stage: 'idle' }
+      this.items = []
+    }
   }
 }
 
@@ -111,6 +145,9 @@ async function parse(bytes: Uint8Array, onProgress: (p: number) => void, fileNam
     case 'epub':
       return parseEpub(bytes, { parseHtml, onProgress })
     case 'xml':
+      // Not a zip and not XML at all: a stray document, not a Bible.
+      if (!/^\s*</.test(new TextDecoder().decode(bytes.subarray(0, 512)).replace(/^\uFEFF/, '')))
+        throw new BibleFormatError('This isn’t a Bible file. Pick an EPUB or a Zefania XML Bible.')
       return parseZefania(bytes)
     case 'zip':
       return parseZefania(bytes)

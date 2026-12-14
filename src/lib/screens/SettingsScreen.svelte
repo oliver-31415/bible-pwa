@@ -173,7 +173,7 @@
         {/if}
       {/if}
     </div>
-    <ImportButton bind:this={biblePicker} onpick={(file) => nav.open({ kind: 'import', file })} />
+    <ImportButton bind:this={biblePicker} onpickall={(files) => nav.open({ kind: 'import', files })} />
   </Group>
 
   <Group header="Search">

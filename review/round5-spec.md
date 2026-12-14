@@ -172,3 +172,8 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
 - A weekly quick_check warns if the database is damaged and points to Back Up.
 - Settings › Backup says how much is stored and whether the system may clear it.
 - Fixed: every toast action button threw (it read nav.toast after clearing it).
+
+## Multi-Bible import
+- The Bible picker (Welcome, Settings › Add Bible) takes several files at once. The sheet names each one (suggested from its file), flags short names already taken or repeated within the batch, and lets a wrong pick be removed.
+- They import one after another; one that can't be read is marked "Not added" with the reason and the rest carry on. Closing the sheet doesn't stop the batch.
+- Fixed: the storage check called any OPFS failure "open somewhere else"; only a held lock does now (other failures say storage isn't available, after a brief retry instead of seconds).

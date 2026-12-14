@@ -3,8 +3,10 @@
   // picked with no filter and the importer says if it can't read one. With no children it's only the picker, which a
   // table Row opens with pick(), so the row looks and presses like its neighbours.
   import type { Snippet } from 'svelte'
-  let { onpick, children, row = true, accept }: {
-    onpick: (file: File) => void
+  let { onpick, onpickall, children, row = true, accept }: {
+    onpick?: (file: File) => void
+    /** Several files may be picked at once; they all come here. */
+    onpickall?: (files: File[]) => void
     children?: Snippet
     /** A table row (Settings); false for a free-standing button (Welcome). */
     row?: boolean
@@ -21,11 +23,14 @@
   bind:this={input}
   type="file"
   {accept}
+  multiple={!!onpickall}
   hidden
   onchange={() => {
-    const f = input.files?.[0]
+    const files = [...(input.files ?? [])]
     input.value = ''
-    if (f) onpick(f)
+    if (files.length === 0) return
+    if (onpickall) onpickall(files)
+    else onpick?.(files[0])
   }}
 />
 

@@ -22,26 +22,35 @@ let persistent = true
  */
 let problem: 'busy' | 'unavailable' | null = null
 
+/** The file is held by another copy of the app: Chromium says NoModificationAllowed, WebKit InvalidState. */
+function locked(e: unknown) {
+  const err = e as { name?: string; message?: string } | null
+  return /NoModificationAllowed|InvalidState/.test(err?.name ?? '') || /access handle/i.test(err?.message ?? '')
+}
+
 async function open() {
   const sqlite3 = await sqlite3InitModule()
   const hasOpfs = typeof navigator.storage?.getDirectory === 'function' && 'FileSystemSyncAccessHandle' in self
   // The pool's files can be locked for a few seconds by a page that hasn't let go (a reload after an update, a second
   // copy of the app), so keep trying, a little longer each time, before giving up on durable storage.
   let lastError: unknown = null
-  for (let attempt = 0; hasOpfs && attempt < 8; attempt++) {
+  let attempts = 8
+  for (let attempt = 0; hasOpfs && attempt < attempts; attempt++) {
     try {
       const pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'bible' })
       db = new pool.OpfsSAHPoolDb('/bible.sqlite3')
       break
     } catch (e) {
       lastError = e
+      // Anything but a lock is tried once or twice more (it may be passing), not for seconds.
+      if (!locked(e)) attempts = Math.min(attempts, 2)
       await new Promise((r) => setTimeout(r, Math.min(250 * (attempt + 1), 1000)))
     }
   }
   if (!db) {
     console.warn('OPFS unavailable, using memory', lastError)
     persistent = false
-    problem = hasOpfs ? 'busy' : 'unavailable'
+    problem = hasOpfs && locked(lastError) ? 'busy' : 'unavailable'
     db = new sqlite3.oo1.DB(':memory:')
   }
   // Every commit is written through before it returns (rollback journal, full sync): a note saved is on disk, even

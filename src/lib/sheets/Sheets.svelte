@@ -20,7 +20,7 @@
   {@const s = nav.sheet}
   {@const close = closer(s)}
   {#key s}
-    {#if s.kind === 'import'}<ImportSheet file={s.file} onclose={close} />
+    {#if s.kind === 'import'}<ImportSheet files={s.files} onclose={close} />
     {:else if s.kind === 'navigator'}<Navigator onclose={close} />
     {:else if s.kind === 'study'}<StudySheet request={s} onclose={close} />
     {:else if s.kind === 'compare'}<CompareSheet request={s} onclose={close} />

@@ -40,7 +40,7 @@ export type SheetRequest =
   | { kind: 'reading' }
   /** Search's "Books to search": the books chosen now (null for all), and where Done sends the new choice. */
   | { kind: 'books'; chosen: { from: number; to: number } | null; ondone: (range: { from: number; to: number } | null) => void }
-  | { kind: 'import'; file: File }
+  | { kind: 'import'; files: File[] }
   | { kind: 'addVerse'; tagId: number }
   | { kind: 'topicEdit'; tagId?: number }
   | { kind: 'original'; book?: number; chapter?: number; span?: import('./original/match').WordSpan; strongs?: string[]; uses?: OriginalUsesState }
