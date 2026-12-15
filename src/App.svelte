@@ -27,8 +27,10 @@
     const tone = depth === 0 ? 'bar' : (nav.tones[depth] ?? 'bar')
     const dimmed = nav.dimmed
     const grouped = depth > 0 && !!nav.grouped[depth]
+    const sheet = !!nav.sheet
+    const alert = !!nav.alert
     // After applyTheme's effect has put the new theme's colours on <html>.
-    requestAnimationFrame(() => setStatusBar(tone, dimmed, grouped))
+    requestAnimationFrame(() => setStatusBar(tone, dimmed, grouped, sheet, alert))
   })
   // Keep screen on: a wake lock while the app is showing. The system drops it when the app is hidden, so it's taken
   // again on return.

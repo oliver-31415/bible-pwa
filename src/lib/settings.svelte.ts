@@ -169,6 +169,18 @@ export function applyTheme() {
   })
 }
 
+/** The alert's dim (Overlays .dim), as a fraction of black. */
+const ALERT_DIM = 0.36
+
+/** A #rgb or #rrggbb colour under black at [alpha]; anything else as it is. */
+function darken(color: string, alpha: number) {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1]
+  if (!hex || alpha <= 0) return color
+  const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex
+  const rgb = [0, 2, 4].map((i) => Math.round(parseInt(full.slice(i, i + 2), 16) * (1 - alpha)))
+  return '#' + rgb.map((c) => c.toString(16).padStart(2, '0')).join('')
+}
+
 /** What shows under the status bar: the reader's or a scrolled screen's bar, or an unscrolled screen's background. */
 export type StatusTone = 'bar' | 'bg' | 'grouped'
 
@@ -177,18 +189,17 @@ export type StatusTone = 'bar' | 'bg' | 'grouped'
  * that tint their bars with it. (A home-screen app on iOS draws under a translucent status bar, so the page itself
  * shows there.) Once the app's own theme is known it wins over the system's, in both tags.
  */
-export function setStatusBar(tone: StatusTone, dimmed: boolean, grouped: boolean) {
+export function setStatusBar(tone: StatusTone, dimmed: boolean, grouped: boolean, sheet = false, alert = false) {
   const css = getComputedStyle(document.documentElement)
+  const scrim = Number(/([\d.]+)\s*\)\s*$/.exec(css.getPropertyValue('--scrim'))?.[1] ?? 0)
   let color = css.getPropertyValue({ bar: '--bar-solid', bg: '--bg', grouped: '--bg-grouped' }[tone]).trim()
-  // In landscape the page beside the app's safe-area insets shows too; it matches the screen rather than banding.
-  document.body.style.background = css.getPropertyValue(grouped ? '--bg-grouped' : '--bg').trim()
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1]
-  if (dimmed && hex) {
-    const alpha = Number(/([\d.]+)\s*\)\s*$/.exec(css.getPropertyValue('--scrim'))?.[1] ?? 0)
-    const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex
-    const rgb = [0, 2, 4].map((i) => Math.round(parseInt(full.slice(i, i + 2), 16) * (1 - alpha)))
-    color = '#' + rgb.map((c) => c.toString(16).padStart(2, '0')).join('')
-  }
+  // The page's own background shows wherever the app doesn't draw: the margins beside it in landscape, and on iOS 27 a
+  // home-screen app's bottom 62 pt (the web view is moved up under the status bar without growing). It continues
+  // what's at the bottom of the screen: an open sheet, else the page, darkened under an alert's dim.
+  const under = css.getPropertyValue(sheet ? '--bg-sheet' : grouped ? '--bg-grouped' : '--bg').trim()
+  document.body.style.background = alert ? darken(under, ALERT_DIM) : under
+  if (dimmed) color = darken(color, scrim)
+  if (alert) color = darken(color, ALERT_DIM)
   if (!color) return
   // Swapped for fresh tags rather than edited: a home-screen app may only notice a theme-color tag that's new.
   const tags = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')]

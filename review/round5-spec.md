@@ -186,3 +186,4 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
 - The chapter pill steps aside while typing; scrolling pill rows fade at an edge with more; map names flip left near the right edge.
 - theme-color tags are replaced rather than edited when the status-bar colour changes (iOS kept the launch colour).
 - Status bar: switched to black-translucent after a lab test on iOS 27 showed it see-through with the clock's colour following the page beneath, live; "default" kept the launch colour (theme-color is read only on coming to the front).
+- iOS saves a web app's status-bar style when it's added to the Home Screen, so the switch needs the app re-added. In that mode iOS 27 moves the web view up under the status bar without growing it: the bottom 62 pt shows the page's own background, which now continues an open sheet, or the dimmed page under an alert.
