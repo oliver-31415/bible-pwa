@@ -87,6 +87,8 @@ class Nav {
   tones = $state<Record<number, StatusTone>>({})
   /** Screens with the grouped background, which also fills the landscape margins beside them. */
   grouped = $state<Record<number, boolean>>({})
+  /** A screen whose bottom edge isn't its background (the atlas's map): the CSS colour variable there. */
+  bottoms = $state<Record<number, string>>({})
   dimmed = $state(false)
 
   /** The previous screen's title for screen `depth`'s Back button. */
@@ -99,6 +101,7 @@ class Nav {
     delete this.titles[depth]
     delete this.tones[depth]
     delete this.grouped[depth]
+    delete this.bottoms[depth]
   }
 
   get top() {

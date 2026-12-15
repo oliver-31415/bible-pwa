@@ -29,8 +29,9 @@
     const grouped = depth > 0 && !!nav.grouped[depth]
     const sheet = !!nav.sheet
     const alert = !!nav.alert
+    const bottom = depth > 0 ? nav.bottoms[depth] : undefined
     // After applyTheme's effect has put the new theme's colours on <html>.
-    requestAnimationFrame(() => setStatusBar(tone, dimmed, grouped, sheet, alert))
+    requestAnimationFrame(() => setStatusBar(tone, dimmed, grouped, sheet, alert, bottom))
   })
   // Keep screen on: a wake lock while the app is showing. The system drops it when the app is hidden, so it's taken
   // again on return.

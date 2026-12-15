@@ -189,14 +189,15 @@ export type StatusTone = 'bar' | 'bg' | 'grouped'
  * that tint their bars with it. (A home-screen app on iOS draws under a translucent status bar, so the page itself
  * shows there.) Once the app's own theme is known it wins over the system's, in both tags.
  */
-export function setStatusBar(tone: StatusTone, dimmed: boolean, grouped: boolean, sheet = false, alert = false) {
+export function setStatusBar(tone: StatusTone, dimmed: boolean, grouped: boolean, sheet = false, alert = false, bottom?: string) {
   const css = getComputedStyle(document.documentElement)
   const scrim = Number(/([\d.]+)\s*\)\s*$/.exec(css.getPropertyValue('--scrim'))?.[1] ?? 0)
   let color = css.getPropertyValue({ bar: '--bar-solid', bg: '--bg', grouped: '--bg-grouped' }[tone]).trim()
   // The page's own background shows wherever the app doesn't draw: the margins beside it in landscape, and on iOS 27 a
   // home-screen app's bottom 62 pt (the web view is moved up under the status bar without growing). It continues
-  // what's at the bottom of the screen: an open sheet, else the page, darkened under an alert's dim.
-  const under = css.getPropertyValue(sheet ? '--bg-sheet' : grouped ? '--bg-grouped' : '--bg').trim()
+  // what's at the bottom of the screen: an open sheet, else the screen's own bottom (the atlas's map) or page, darkened
+  // under an alert's dim.
+  const under = css.getPropertyValue(sheet ? '--bg-sheet' : bottom ?? (grouped ? '--bg-grouped' : '--bg')).trim()
   document.body.style.background = alert ? darken(under, ALERT_DIM) : under
   if (dimmed) color = darken(color, scrim)
   if (alert) color = darken(color, ALERT_DIM)

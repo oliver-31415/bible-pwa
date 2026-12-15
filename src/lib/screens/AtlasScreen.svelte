@@ -76,6 +76,11 @@
       nav.grouped[depth] = false
     })
   })
+  // The map's land runs to the bottom of the screen: elevated in dark, the page colour in light (as mapRender draws it).
+  $effect(() => {
+    const land = settings.dark ? '--bg-elevated' : '--bg'
+    untrack(() => (nav.bottoms[depth] = land))
+  })
 
   // --- Data ---
   let atlas = $state<Atlas | null>(null)
