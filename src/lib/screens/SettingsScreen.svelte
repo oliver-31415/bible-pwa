@@ -106,7 +106,7 @@
   function showLaunches() {
     const lines = launches().map((l) => {
       const when = new Date(l.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-      const steps = STEPS.filter(([k]) => k in l.steps).map(([k, name]) => `${name} ${seconds(l.steps[k])}`)
+      const steps = STEPS.filter(([k]) => k in l.steps).sort((a, b) => l.steps[a[0]] - l.steps[b[0]]).map(([k, name]) => `${name} ${seconds(l.steps[k])}`)
       if (l.steps.tries > 1) steps.push(`storage took ${l.steps.tries} tries`)
       return `${when}: ${steps.join(', ')}`
     })

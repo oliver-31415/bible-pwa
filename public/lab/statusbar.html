@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- A throwaway lab page (not part of the app): how iOS paints a home-screen web app's status bar with the
+     black-translucent style, over pages of different colours, in light and dark. Removed after testing. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="SB Lab" />
+<meta name="color-scheme" content="light dark" id="cs" />
+<title>SB Lab</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 16px -apple-system, system-ui, sans-serif; }
+  body { background: #fff; color: #000; transition: background 0.2s; }
+  .band { height: env(safe-area-inset-top); background: rgba(255, 0, 0, 0.0); }
+  main { padding: 16px; display: grid; gap: 10px; }
+  button { font: inherit; padding: 12px; border-radius: 10px; border: 1px solid #8884; background: #8882; color: inherit; }
+  #dim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.36); display: none; }
+  #dim.on { display: block; }
+  p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="band"></div>
+<main>
+  <p><b>Status bar lab</b> — style: black-translucent</p>
+  <p id="info"></p>
+  <button data-bg="#ffffff" data-fg="#000">White page</button>
+  <button data-bg="#f2f2f7" data-fg="#000">Grey page (Settings)</button>
+  <button data-bg="#161618" data-fg="#fff">Dark page</button>
+  <button data-bg="#000000" data-fg="#fff">Black page</button>
+  <button id="dimbtn">Toggle dim backdrop</button>
+  <button data-cs="light">color-scheme: light</button>
+  <button data-cs="dark">color-scheme: dark</button>
+  <button data-cs="light dark">color-scheme: light dark</button>
+</main>
+<div id="dim"></div>
+<script>
+  const info = document.getElementById('info')
+  const dark = matchMedia('(prefers-color-scheme: dark)')
+  const show = () => (info.textContent = `system: ${dark.matches ? 'dark' : 'light'} · standalone: ${navigator.standalone} · bg: ${document.body.style.background || '#ffffff'} · color-scheme: ${document.getElementById('cs').content} · inset-top: ${getComputedStyle(document.querySelector('.band')).height}`)
+  dark.addEventListener('change', show)
+  document.querySelectorAll('[data-bg]').forEach((b) => b.onclick = () => { document.body.style.background = b.dataset.bg; document.body.style.color = b.dataset.fg; show() })
+  document.querySelectorAll('[data-cs]').forEach((b) => b.onclick = () => { document.getElementById('cs').content = b.dataset.cs; document.documentElement.style.colorScheme = b.dataset.cs; show() })
+  document.getElementById('dimbtn').onclick = () => { document.getElementById('dim').classList.toggle('on'); show() }
+  document.getElementById('dim').onclick = () => document.getElementById('dim').classList.remove('on')
+  show()
+</script>
+</body>
+</html>

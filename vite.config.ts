@@ -31,9 +31,11 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,wasm,ttf,png,svg,txt,json,webp}'],
-        globIgnores: ['**/original/**'],
+        globIgnores: ['**/original/**', '**/lab/**'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
+        // The lab/ test pages open as themselves, not as the app.
+        navigateFallbackDenylist: [/\/lab\//],
       },
     }),
   ],
