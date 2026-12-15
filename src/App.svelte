@@ -8,6 +8,7 @@
   import { db } from './lib/db/client.svelte'
   import { applyTheme, setStatusBar, settings } from './lib/settings.svelte'
   import { latestDraft } from './lib/drafts'
+  import { after, mark, markWorker } from './lib/launch'
   import Reader from './lib/reader/Reader.svelte'
   import Welcome from './lib/screens/Welcome.svelte'
   import Library from './lib/screens/Library.svelte'
@@ -51,7 +52,9 @@
     reader.start()
     // Ask the browser to keep the database through storage pressure; installed web apps are usually granted it.
     navigator.storage?.persist?.()
-    const { persistent, problem } = await db.status()
+    const { persistent, problem, timing } = await db.status()
+    markWorker(timing)
+    mark('status')
     if (!persistent) {
       nav.confirm(
         problem === 'busy'
@@ -78,13 +81,18 @@
     const d = latestDraft()
     if (!d) return
     const w = d.where
-    setTimeout(() => nav.say('Your unsaved note was kept', {
+    // Once the chapter is on screen and the app is in front, so the offer isn't spent on a blank or hidden page.
+    const offer = () => nav.say('Your unsaved note was kept', {
       label: 'Open',
       run: () => {
         reader.jumpTo(w.book, w.chapter, w.start, false, w.end)
         nav.open({ kind: 'annotate', book: w.book, chapter: w.chapter, start: w.start, end: w.end, passageId: w.passageId, focusNote: true })
       },
-    }), 1500)
+    })
+    after('text', () => setTimeout(function show() {
+      if (document.visibilityState === 'visible') offer()
+      else document.addEventListener('visibilitychange', show, { once: true })
+    }, 900))
   }
 
   /** Once a week, after startup settles, SQLite checks the database file; if it's damaged, say so while the notes can still be saved. */
@@ -186,6 +194,16 @@
   const screens = $derived(nav.stack.slice(1))
   // Unknown until the database answers: show neither the reader nor Welcome, just the page colour.
   const loading = $derived(reader.translations == null)
+  // A start that takes more than a moment says so, rather than leaving an empty page.
+  let starting = $state(true)
+  let slow = $state(false)
+  onMount(() => {
+    const t = setTimeout(() => (slow = true), 800)
+    setTimeout(() => (starting = false), 30_000)
+    const done = () => { clearTimeout(t); starting = false }
+    after('text', done)
+    after('welcome', done)
+  })
   const hasBibles = $derived((reader.translations?.length ?? 0) > 0)
 
   function offset(i: number) {
@@ -225,6 +243,9 @@
       {/if}
     </div>
   {/each}
+  {#if starting && slow}
+    <div class="opening" role="status"><span class="spinner"></span>Opening…</div>
+  {/if}
   <Sheets />
   <Overlays />
 </div>
@@ -237,4 +258,14 @@
   /* pan-y: vertical scrolling stays native, so iOS leaves the sideways edge swipe to us. */
   .pushed { box-shadow: -8px 0 30px rgba(0, 0, 0, 0.18); animation: push 0.42s var(--ease-ios); touch-action: pan-y; }
   @keyframes push { from { transform: translateX(100%); } }
+  .opening {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; color: var(--label-2); font: var(--t-footnote); pointer-events: none; animation: fade-in 0.3s;
+  }
+  .spinner {
+    width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--fill); border-top-color: var(--label-2);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes fade-in { from { opacity: 0; } }
 </style>

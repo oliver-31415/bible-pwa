@@ -8,6 +8,7 @@
   import { Search as SearchIcon, X, ChevronDown } from '@lucide/svelte'
   import Segmented from '../ui/Segmented.svelte'
   import FilterDropdown, { type FilterChoice as MenuItem } from '../ui/FilterDropdown.svelte'
+  import { edgeFade } from '../ui/edgeFade'
   import { search } from '../searchFilters.svelte'
   import { allBooks, booksLabel, rankByMatch, byDateWritten, keepMarked, verseKey, SORT_NAMES, MARKS_NAMES, type SearchSort, type SearchMarks, OLD_TESTAMENT, NEW_TESTAMENT } from '../data/searchFilters'
   import Empty from '../ui/Empty.svelte'
@@ -220,7 +221,7 @@
     <div class="controls">
       <Segmented options={(reader.hasStudy ? ['bible', 'mine', 'study'] : ['bible', 'mine']) as Source[]} value={source} label={(s) => ({ bible: 'Bible', mine: 'Mine', study: 'Study' })[s]} onchange={(s) => (source = s)} />
       {#if source === 'bible'}
-        <div class="filters" role="group" aria-label="Search filters">
+        <div class="filters" role="group" aria-label="Search filters" use:edgeFade>
           {#each pills as p (p.key)}
             <FilterDropdown label={p.label} title={p.title} on={p.on} items={p.items} />
           {/each}

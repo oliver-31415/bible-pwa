@@ -189,7 +189,16 @@ export function setStatusBar(tone: StatusTone, dimmed: boolean, grouped: boolean
     color = '#' + rgb.map((c) => c.toString(16).padStart(2, '0')).join('')
   }
   if (!color) return
-  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', color))
+  // Swapped for fresh tags rather than edited: a home-screen app may only notice a theme-color tag that's new.
+  const tags = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')]
+  if (tags.length && tags.every((m) => m.content === color)) return
+  for (const old of tags) {
+    const m = document.createElement('meta')
+    m.name = 'theme-color'
+    m.content = color
+    if (old.media) m.media = old.media
+    old.replaceWith(m)
+  }
 }
 
 /** Topic colours on a dark page: lifted to tone 70 so they read, as on Android. */

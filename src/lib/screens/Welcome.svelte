@@ -2,11 +2,14 @@
   // First run: nothing to read until the owner adds a Bible they own. No decoration; one line and one button.
   import { nav } from '../nav.svelte'
   import ImportButton from '../ui/ImportButton.svelte'
+  import { onMount } from 'svelte'
+  import { mark } from '../launch'
+  onMount(() => requestAnimationFrame(() => mark('welcome')))
 </script>
 
 <div class="welcome">
   <h1>Add a Bible to start reading</h1>
-  <p>Import the EPUB of a translation you own, such as the ESV or NIV. You can pick several at once. They stay on this device.</p>
+  <p>Import a Bible you own: the EPUB of a translation such as the ESV or NIV, or a Zefania XML file. You can pick several at once. They stay on this device.</p>
   <ImportButton row={false} onpickall={(files) => nav.open({ kind: 'import', files })}>
     <span class="button">Add Bible</span>
   </ImportButton>

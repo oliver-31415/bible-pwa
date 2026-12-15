@@ -31,7 +31,13 @@ export function trackKeyboard() {
   }
   vv.addEventListener('resize', update)
   vv.addEventListener('scroll', update)
-  document.addEventListener('focusin', () => up && requestAnimationFrame(reveal))
+  // While typing, floating controls (the chapter pill) step aside rather than sit on the keyboard's bar.
+  const typing = () => {
+    const el = document.activeElement
+    root.toggleAttribute('data-typing', el instanceof HTMLElement && el.id !== 'keyboard-primer' && el.matches('input:not([type=checkbox]):not([type=radio]):not([type=file]), textarea, [contenteditable]'))
+  }
+  document.addEventListener('focusin', () => { typing(); if (up) requestAnimationFrame(reveal) })
+  document.addEventListener('focusout', () => setTimeout(typing, 50))
   // iOS often leaves the window scrolled after the keyboard goes, which shifts every fixed element and misplaces taps.
   document.addEventListener('focusout', () => setTimeout(() => {
     if (!document.activeElement || document.activeElement === document.body) window.scrollTo(0, 0)

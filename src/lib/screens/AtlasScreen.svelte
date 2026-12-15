@@ -19,6 +19,7 @@
   import Group from '../ui/Group.svelte'
   import Row from '../ui/Row.svelte'
   import FilterDropdown, { type FilterChoice } from '../ui/FilterDropdown.svelte'
+  import { edgeFade } from '../ui/edgeFade'
   import { nav } from '../nav.svelte'
   import { reader } from '../reader.svelte'
   import { settings } from '../settings.svelte'
@@ -1365,7 +1366,7 @@
           {#if journeyQuery}<button class="clear" aria-label="Clear" onclick={() => (journeyQuery = '')}><X size={14} strokeWidth={3} /></button>{/if}
         </div>
       </div>
-      <div class="jl-filters" role="group" aria-label="Journey filters">
+      <div class="jl-filters" role="group" aria-label="Journey filters" use:edgeFade>
         {#each journeyPills as p (p.key)}<FilterDropdown label={p.label} title={p.title} on={p.on} items={p.items} />{/each}
       </div>
     {/snippet}

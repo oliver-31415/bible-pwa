@@ -372,7 +372,7 @@
 
   {#if crumb && !nav.sheet}
     <!-- After following a link out of a sheet: back to it as it was, like iOS's "‹ App" return. -->
-    <button class="crumb pressable" onclick={backToStudy}>
+    <button class="crumb pressable" data-crumb onclick={backToStudy}>
       <ChevronLeft size={17} strokeWidth={2.6} />{#if crumb.font}<span class="crumb-word" style:font-family={crumb.font} lang={crumb.lang}>{crumb.text}</span>{:else}{crumb.text}{/if}
     </button>
   {/if}
@@ -475,7 +475,9 @@
     align-items: center;
     gap: 10px;
     pointer-events: none;
+    transition: opacity 0.2s;
   }
+  :global(html[data-typing]) .dock { opacity: 0; visibility: hidden; }
   .capsule {
     pointer-events: auto;
     display: flex;

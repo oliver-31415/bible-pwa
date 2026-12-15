@@ -2,6 +2,7 @@
   // Settings, as an iOS grouped table: the Bibles (and which one the app opens in), search and its chronological order, backup
   // and restore of the owner's study data in the Android app's format, and appearance.
   import { onMount } from 'svelte'
+  import { launches, seconds, total } from '../launch'
   import { Plus, Download, Upload, Check, Ellipsis, Trash2 } from '@lucide/svelte'
   import Menu from '../ui/Menu.svelte'
   import Page from '../ui/Page.svelte'
@@ -74,7 +75,9 @@
   // How much the app keeps on this device, and whether the browser has promised not to clear it under pressure.
   let stored = $state('')
   onMount(async () => {
-    const [estimate, kept] = await Promise.all([navigator.storage?.estimate?.().catch(() => null), navigator.storage?.persisted?.().catch(() => false)])
+    // Asked again rather than only checked: iOS may grant protection later than the request made at launch.
+    const keep = async () => (await navigator.storage?.persisted?.().catch(() => false)) || (await navigator.storage?.persist?.().catch(() => false))
+    const [estimate, kept] = await Promise.all([navigator.storage?.estimate?.().catch(() => null), keep()])
     const mb = estimate?.usage ? `${Math.max(1, Math.round(estimate.usage / 1e6))} MB` : null
     stored = kept
       ? ` Stored on this device${mb ? ` (${mb})` : ''}, protected from being cleared.`
@@ -94,6 +97,21 @@
 
   const themes: ThemeMode[] = ['system', 'light', 'dark']
   const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
+  // How long the app has taken to open, step by step: for telling a slow phone from a slow app.
+  const lastStart = launches().map(total).find((t) => t != null) ?? null
+  const STEPS: [string, string][] = [
+    ['main', 'Page'], ['worker', 'Database started'], ['sqlite', 'SQLite loaded'], ['storage', 'Storage opened'],
+    ['ready', 'Database ready'], ['status', 'App told'], ['bibles', 'Bibles listed'], ['text', 'Chapter shown'], ['welcome', 'Welcome shown'],
+  ]
+  function showLaunches() {
+    const lines = launches().map((l) => {
+      const when = new Date(l.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+      const steps = STEPS.filter(([k]) => k in l.steps).map(([k, name]) => `${name} ${seconds(l.steps[k])}`)
+      if (l.steps.tries > 1) steps.push(`storage took ${l.steps.tries} tries`)
+      return `${when}: ${steps.join(', ')}`
+    })
+    nav.confirm({ title: 'Recent starts', message: lines.join('\n\n'), actions: [{ label: 'OK', role: 'cancel' }] })
+  }
   let biblePicker: ImportButton
   let backupPicker: ImportButton
 
@@ -218,6 +236,9 @@
     {#if installed}Your Bibles and notes stay on this device.
     {:else}Your Bibles and notes stay on this device. In a Safari tab they can be cleared after a week unused; use Share › Add to Home Screen to keep the app.{/if}
   </p>
+  {#if lastStart != null}
+    <button class="started" onclick={showLaunches}>Last start {seconds(lastStart)}</button>
+  {/if}
 </Page>
 
 <style>
@@ -244,4 +265,5 @@
   }
   .orig-btn { flex: none; font: 500 15px/20px var(--font-ui); min-height: 36px; padding: 6px 0 6px 10px; }
   .orig-btn.destructive { color: var(--red); }
+  .started { display: block; margin: 0 auto 24px; padding: 8px 12px; font: var(--t-caption); color: var(--label-2); }
 </style>

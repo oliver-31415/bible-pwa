@@ -2,7 +2,9 @@ import { mount } from 'svelte'
 import './app.css'
 import App from './App.svelte'
 import { trackKeyboard } from './lib/keyboard'
+import { mark } from './lib/launch'
 
+mark('main')
 trackKeyboard()
 if (!import.meta.env.DEV) import('./lib/updates').then((m) => m.startUpdates())
 

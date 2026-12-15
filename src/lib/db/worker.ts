@@ -21,6 +21,9 @@ let persistent = true
  * tab, or the old page still letting go after an update) holds the database. Unavailable: no private file system.
  */
 let problem: 'busy' | 'unavailable' | null = null
+/** When each start-up step finished, in epoch ms (see launch.ts); tries is how many goes storage took. */
+const now = () => performance.timeOrigin + performance.now()
+const timing: Record<string, number> = { worker: now() }
 
 /** The file is held by another copy of the app: Chromium says NoModificationAllowed, WebKit InvalidState. */
 function locked(e: unknown) {
@@ -30,6 +33,7 @@ function locked(e: unknown) {
 
 async function open() {
   const sqlite3 = await sqlite3InitModule()
+  timing.sqlite = now()
   const hasOpfs = typeof navigator.storage?.getDirectory === 'function' && 'FileSystemSyncAccessHandle' in self
   // The pool's files can be locked for a few seconds by a page that hasn't let go (a reload after an update, a second
   // copy of the app), so keep trying, a little longer each time, before giving up on durable storage.
@@ -39,6 +43,7 @@ async function open() {
     try {
       const pool = await sqlite3.installOpfsSAHPoolVfs({ name: 'bible' })
       db = new pool.OpfsSAHPoolDb('/bible.sqlite3')
+      timing.tries = attempt + 1
       break
     } catch (e) {
       lastError = e
@@ -47,6 +52,7 @@ async function open() {
       await new Promise((r) => setTimeout(r, Math.min(250 * (attempt + 1), 1000)))
     }
   }
+  timing.storage = now()
   if (!db) {
     console.warn('OPFS unavailable, using memory', lastError)
     persistent = false
@@ -66,6 +72,7 @@ async function open() {
     })
   }
   if (version < SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+  timing.ready = now()
 }
 
 const ready = open()
@@ -180,7 +187,7 @@ const STUDY = ['passages', 'passage_tags', 'tags', 'note_refs']
 export const api = {
   async status() {
     await ready
-    return { persistent, problem }
+    return { persistent, problem, timing }
   },
 
   /** SQLite's own check of the database file: true when it's sound. Run once in a while, off the startup path. */

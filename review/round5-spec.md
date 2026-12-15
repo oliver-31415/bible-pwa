@@ -177,3 +177,11 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
 - The Bible picker (Welcome, Settings › Add Bible) takes several files at once. The sheet names each one (suggested from its file), flags short names already taken or repeated within the batch, and lets a wrong pick be removed.
 - They import one after another; one that can't be read is marked "Not added" with the reason and the rest carry on. Closing the sheet doesn't stop the batch.
 - Fixed: the storage check called any OPFS failure "open somewhere else"; only a held lock does now (other failures say storage isn't available, after a brief retry instead of seconds).
+
+## iPhone Simulator round (iOS 27, Savannah's MacBook)
+- Start-up is timed step by step (launch.ts) and shown in Settings ("Last start", tap for the last six); a start over 0.8 s shows "Opening…" instead of an empty page.
+- The unsaved-note offer waits until the chapter is on screen and the app is in front.
+- A verse opened with a "‹ back" crumb lands below the crumb, not under it.
+- Settings asks for storage protection again before saying whether the data is protected.
+- The chapter pill steps aside while typing; scrolling pill rows fade at an edge with more; map names flip left near the right edge.
+- theme-color tags are replaced rather than edited when the status-bar colour changes (iOS kept the launch colour).

@@ -130,6 +130,7 @@
   import { getBook } from '../data/books'
   import { BookOpen } from '@lucide/svelte'
   import { draftFor } from '../drafts'
+  import { mark } from '../launch'
   import NoteEditor from '../ui/NoteEditor.svelte'
   import LinkedNote from '../ui/LinkedNote.svelte'
   import type { FoundReference } from '../types'
@@ -194,6 +195,8 @@
     verses = v
     headings = h
     loaded = true
+    // The first chapter on screen ends the app's start-up (see launch.ts).
+    requestAnimationFrame(() => mark('text'))
   }
   async function loadStudy() {
     const [hl, ps, fn] = await Promise.all([
@@ -598,7 +601,10 @@
     // Show the section heading above the verse if there is one, otherwise a little breathing room.
     const prev = el.previousElementSibling as HTMLElement | null
     const anchor = v <= 1 ? null : prev?.classList.contains('heading') ? prev : el
-    const top = anchor ? anchor.offsetTop - topInset() - gap : 0
+    // The "‹ back" crumb floats over the top of the text; the verse lands below it.
+    const crumb = document.querySelector<HTMLElement>('[data-crumb]')
+    const clear = crumb ? crumb.offsetHeight + 8 : 0
+    const top = anchor ? anchor.offsetTop - topInset() - gap - clear : 0
     scroller.scrollTo({ top, behavior: smooth ? 'smooth' : 'instant' })
   }
 

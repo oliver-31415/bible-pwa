@@ -824,10 +824,12 @@ function drawLabels(
 
   // A town's name goes right of its mark, else left, above or below, whichever is free first. Only the right-hand
   // spot needs the mark itself clear too, so two places a few miles apart can both be named, one on each side.
+  // A name is never cut by the screen's side: near the right edge it goes on the left instead.
+  const inside = (r: Rect) => r.left >= 2 && r.right <= width - 2
   const placePoint = (ox: number, oy: number, m: { w: number; h: number }): Placed | null => {
     const mark: Rect = { left: ox - dot, top: oy - dot, right: ox + dot, bottom: oy + dot }
     const right: Rect = { left: ox - dot, top: oy - m.h / 2, right: ox + dot + gap + m.w, bottom: oy + m.h / 2 }
-    if (fits(right)) return { rect: right, x: ox + dot + gap, y: oy, name: { ...right, left: ox + dot + gap } }
+    if (fits(right) && inside(right)) return { rect: right, x: ox + dot + gap, y: oy, name: { ...right, left: ox + dot + gap } }
     const lift = dot + 1 + m.h / 2
     const others: { text: Rect; x: number; y: number }[] = [
       { text: { left: ox - dot - gap - m.w, top: oy - m.h / 2, right: ox - dot - 1, bottom: oy + m.h / 2 }, x: ox - dot - gap - m.w, y: oy },
@@ -835,7 +837,7 @@ function drawLabels(
       { text: { left: ox - m.w / 2, top: oy + dot + 1, right: ox + m.w / 2, bottom: oy + lift + m.h / 2 }, x: ox - m.w / 2, y: oy + lift },
     ]
     const clearOfNames = !names.some((t) => rectsOverlap(t, mark))
-    const o = clearOfNames ? others.find((o) => fits(o.text)) : undefined
+    const o = clearOfNames ? others.find((o) => fits(o.text) && inside(o.text)) : undefined
     return o ? { rect: union(mark, o.text), x: o.x, y: o.y, name: o.text } : null
   }
 
@@ -854,10 +856,11 @@ function drawLabels(
     const ox = toScreenX(c, width, u(selected.lon!))
     const oy = toScreenY(c, height, v(selected.lat!))
     const m = measure(selected.name, 'major')
+    const flip = ox + dot * 1.6 + gap + m.w > width - 2
     taken.push({
-      left: ox - 16,
+      left: flip ? ox - dot * 1.6 - gap - m.w : ox - 16,
       top: oy - m.h / 2,
-      right: ox + dot * 1.6 + gap + m.w,
+      right: flip ? ox + 16 : ox + dot * 1.6 + gap + m.w,
       bottom: oy + m.h / 2,
     })
   }
@@ -949,10 +952,13 @@ function drawLabels(
 
     drawMarker(ctx, selected, ox, oy, dot * 1.6, colors)
     const m = measure(selected.name, 'major')
-    drawText(selected.name, 'major', ox + dot * 1.6 + gap, oy)
+    // Its name on the left when the right would run off the screen.
+    const flip = ox + dot * 1.6 + gap + m.w > width - 2
+    const tx = flip ? ox - dot * 1.6 - gap - m.w : ox + dot * 1.6 + gap
+    drawText(selected.name, 'major', tx, oy)
     drawn.push({
       place: selected,
-      rect: { left: ox - 16, top: oy - m.h / 2, right: ox + dot * 1.6 + gap + m.w, bottom: oy + m.h / 2 },
+      rect: { left: Math.min(tx, ox - 16), top: oy - m.h / 2, right: Math.max(tx + m.w, ox + 16), bottom: oy + m.h / 2 },
     })
   }
 

@@ -79,7 +79,7 @@
   @keyframes fade { from { opacity: 0; } }
   .msg { padding: 19px 16px 17px; }
   h2 { font: var(--t-headline); margin: 0; }
-  p { font: var(--t-footnote); margin: 4px 0 0; }
+  p { font: var(--t-footnote); margin: 4px 0 0; white-space: pre-line; max-height: 50vh; overflow-y: auto; }
   .buttons { display: flex; box-shadow: 0 -0.5px 0 var(--separator); }
   .buttons.stacked { flex-direction: column-reverse; }
   .buttons button { flex: 1; min-height: 44px; font: var(--t-body); color: var(--tint); }

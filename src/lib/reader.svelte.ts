@@ -6,6 +6,7 @@ import { settings } from './settings.svelte'
 import { nav } from './nav.svelte'
 import { label } from './labels'
 import type { ChapterRef, Translation } from './types'
+import { mark } from './launch'
 
 /** Where the reader should go next. `id` makes repeated jumps to the same verse distinct. */
 export interface Target {
@@ -84,6 +85,7 @@ class Reader {
 
   private async loadTranslations() {
     this.translations = (await db.translations()) as unknown as Translation[]
+    mark('bibles')
     const t = this.translation
     this.chapters = t ? await db.chapters(t.id) : []
   }
