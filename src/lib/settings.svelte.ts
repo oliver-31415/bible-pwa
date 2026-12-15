@@ -173,8 +173,9 @@ export function applyTheme() {
 export type StatusTone = 'bar' | 'bg' | 'grouped'
 
 /**
- * iOS paints a home-screen app's status bar with theme-color, so it follows the screen beneath it, darkened as the
- * page is when a sheet dims it. Once the app's own theme is known it wins over the system's, in both tags.
+ * theme-color follows the screen beneath the status bar, darkened as the page is when a sheet dims it, for browsers
+ * that tint their bars with it. (A home-screen app on iOS draws under a translucent status bar, so the page itself
+ * shows there.) Once the app's own theme is known it wins over the system's, in both tags.
  */
 export function setStatusBar(tone: StatusTone, dimmed: boolean, grouped: boolean) {
   const css = getComputedStyle(document.documentElement)

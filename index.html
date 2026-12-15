@@ -9,8 +9,10 @@
     <meta name="theme-color" content="#161618" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <!-- "default": iOS paints the status bar with theme-color (set from the app's own theme) and picks readable text. -->
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <!-- "black-translucent": the page runs under the status bar, so it always matches the screen beneath (a grey
+         settings page, a dimmed sheet backdrop, a live switch to dark). iOS picks black or white text from the page's
+         colour behind it. Every bar is padded by the safe-area inset. ("default" kept the colour the app opened in.) -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Bible" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
