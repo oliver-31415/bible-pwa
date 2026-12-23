@@ -193,3 +193,8 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
 - The map frames the whole shape in the space the sheet leaves. One that can't clear the sheet (the map ends to the south) is framed down from its northern border.
 - Lands say "Approximate borders". A shape under 18 px on screen goes back to the dot; towns always have dots.
 - Android: the place sheet no longer dims the map, and takes at most half the screen.
+
+## Family trees (both apps)
+- Menu › Family Trees: search, the people of the chapter being read, 15 ready-made lines, and 42 questions where the lines can be read more than one way. Study notes also offer the people a verse names.
+- The plain tree holds what the passages say. Choosing an answer redraws every tree (setting `readings`); tapping it again goes back. Dashed lines are links that aren't plainly by birth; dotted ones join two people who may be the same.
+- Data: people/people.json, from bible-app/tools/people; keep the two copies identical. The layout is written twice (lib/people/layout.ts and Android's ui/people/FamilyLayout.kt); change both together.

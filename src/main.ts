@@ -20,8 +20,10 @@ if (import.meta.env.DEV) {
     const w = window as unknown as {
       __import: (f: File | File[]) => void
       __atlas: (opts?: { book?: number; chapter?: number; place?: string }) => void
+      __push: (screen: Parameters<typeof nav.push>[0]) => void
     }
     w.__import = (f) => nav.open({ kind: 'import', files: Array.isArray(f) ? f : [f] })
+    w.__push = (screen) => nav.push(screen)
     w.__atlas = (opts = {}) => nav.push({ kind: 'atlas', ...opts })
   })
 }

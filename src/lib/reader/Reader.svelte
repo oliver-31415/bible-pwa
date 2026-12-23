@@ -3,7 +3,7 @@
   // The reading screen: a translucent bar (Romans 8 ⌄ · NIV ⌄ · search · notes · more), chapters that swipe
   // sideways like pages, and a floating capsule at the bottom that becomes the selection toolbar while verses are
   // selected. Everything else opens as a sheet or a pushed screen.
-  import { ChevronDown, ChevronLeft, ChevronRight, Search, NotebookPen, Ellipsis, Map, FileText, Type, Settings2, X, Highlighter, BookOpenText, ArrowLeftRight, Copy, Share, PencilLine, Eraser, Languages, TextSearch } from '@lucide/svelte'
+  import { ChevronDown, ChevronLeft, ChevronRight, Search, NotebookPen, Ellipsis, Map, FileText, Type, Settings2, X, Highlighter, Network, BookOpenText, ArrowLeftRight, Copy, Share, PencilLine, Eraser, Languages, TextSearch } from '@lucide/svelte'
   import { reader } from '../reader.svelte'
   import { nav } from '../nav.svelte'
   import { settings, HIGHLIGHTS } from '../settings.svelte'
@@ -315,6 +315,7 @@
   // options and settings. Showing your notes and the introduction link are in Reading.
   const moreItems = $derived([
     { label: 'Maps', icon: Map, run: () => nav.push({ kind: 'atlas', book: current.book, chapter: current.chapter }) },
+    { label: 'Family Trees', icon: Network, run: () => nav.push({ kind: 'people', book: current.book, chapter: current.chapter }) },
     ...(reader.hasArticles ? [{ label: 'Articles', icon: FileText, run: () => nav.open({ kind: 'study', ref: null, start: 0, end: 0, place: { article: '@articles' } }) }] : []),
     { label: 'Reading', icon: Type, run: () => nav.open({ kind: 'reading' }) },
     { label: 'Settings', icon: Settings2, run: () => nav.push({ kind: 'settings' }) },

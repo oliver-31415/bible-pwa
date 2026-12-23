@@ -16,6 +16,8 @@
   import SearchScreen from './lib/screens/SearchScreen.svelte'
   import SettingsScreen from './lib/screens/SettingsScreen.svelte'
   import AtlasScreen from './lib/screens/AtlasScreen.svelte'
+  import FamilyScreen from './lib/screens/FamilyScreen.svelte'
+  import PeopleScreen from './lib/screens/PeopleScreen.svelte'
   import Sheets from './lib/sheets/Sheets.svelte'
   import Overlays from './lib/ui/Overlays.svelte'
 
@@ -243,6 +245,8 @@
       {:else if screen.kind === 'search'}<SearchScreen query={screen.query} />
       {:else if screen.kind === 'settings'}<SettingsScreen />
       {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} places={screen.places} title={screen.title} journey={screen.journey} stop={screen.stop} era={screen.era} />
+      {:else if screen.kind === 'people'}<PeopleScreen book={screen.book} chapter={screen.chapter} />
+      {:else if screen.kind === 'family'}<FamilyScreen chart={screen.chart} person={screen.person} question={screen.question} />
       {/if}
     </div>
   {/each}

@@ -11,6 +11,9 @@ export type Screen =
   | { kind: 'search'; query?: string }
   | { kind: 'settings' }
   | { kind: 'atlas'; book?: number; chapter?: number; place?: string; places?: string[]; title?: string; journey?: string; stop?: number; era?: number }
+  | { kind: 'people'; book?: number; chapter?: number }
+  /** A family tree: a ready-made chart, one person's, or a question's. */
+  | { kind: 'family'; chart?: string; person?: string; question?: string }
 
 export interface OriginalUsesState {
   strongs: string[]
@@ -71,7 +74,7 @@ class Nav {
    */
   trail = $state<SheetRequest[]>([])
   /**
-   * A screen left to read a verse (a journey or place in the atlas), which the reader's breadcrumb reopens as it was.
+   * A screen left to read a verse (a journey or place in the atlas, or a family tree), which the reader's breadcrumb reopens as it was.
    * Going anywhere else lets it go.
    */
   back = $state<{ screen: Screen; label: string } | null>(null)

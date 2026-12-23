@@ -71,6 +71,8 @@ export interface Settings {
   originalInSearch: boolean
   /** The screen stays on while the app is open. */
   keepAwake: boolean
+  /** The readings chosen in the family trees: a question's id, and the answer's place in its list. */
+  readings: Record<string, number>
 }
 
 const DEFAULTS: Settings = {
@@ -96,6 +98,7 @@ const DEFAULTS: Settings = {
   fixSpelling: true,
   originalInSearch: true,
   keepAwake: false,
+  readings: {},
 }
 
 const KEY = 'bible.settings'

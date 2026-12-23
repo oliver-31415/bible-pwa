@@ -4,7 +4,7 @@
   // place (with a back stack) or jump to verses; a cross-reference peeks at its verse first. The same sheet shows
   // maps, the articles list, book introductions and index entries.
   import { onMount, tick, untrack } from 'svelte'
-  import { ChevronLeft, ChevronRight, MapPin, X } from '@lucide/svelte'
+  import { ChevronLeft, ChevronRight, MapPin, User, X } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
   import Segmented from '../ui/Segmented.svelte'
   import MapPager from './MapPager.svelte'
@@ -17,6 +17,7 @@
   import { sanitize, linkClick, verseLink, crossRefCodes, footnoteLead, unlinkLead, indexSubject } from '../rich'
   import { contentsOf, isChart, isEssay, partOf, placeOf, byline, type Contents } from '../contents'
   import { loadAtlas, type Atlas, type Place } from '../atlas/atlas'
+  import { loadPeople, type People } from '../people/people'
   import { CROSS_REFERENCE, FOOTNOTE, type Article, type PassageWithTags, type StudyNote, type VerseMark } from '../types'
 
   let { request, onclose }: { request: Extract<SheetRequest, { kind: 'study' }>; onclose: () => void } = $props()
@@ -48,6 +49,7 @@
 
   let data = $state<{ notes: StudyNote[]; marks: VerseMark[]; mentions: PassageWithTags[] } | null>(null)
   let atlas = $state<Atlas | null>(null)
+  let people = $state.raw<People | null>(null)
   let verses = $state<number[]>([])
   let anchor = $state<string | null>(place.article ?? null)
   // Articles opened from other articles, so Back retraces them.
@@ -92,6 +94,7 @@
 
   onMount(async () => {
     loadAtlas().then((a) => (atlas = a)).catch(() => {})
+    loadPeople().then((p) => (people = p)).catch(() => {})
     await tick()
     if (scroller && place.notesScroll && !anchor) scroller.scrollTop = place.notesScroll
   })
@@ -129,11 +132,12 @@
   })
 
   const places = $derived<Place[]>(!anchor && ref && atlas ? atlas.placesIn(ref.book, ref.chapter, start, end).slice(0, 12) : [])
+  const persons = $derived(!anchor && ref && people ? people.inVerses(ref.book, ref.chapter, start, end).slice(0, 8) : [])
   const crossRefs = $derived(data?.marks.filter((m) => m.kind === CROSS_REFERENCE) ?? [])
   const footnotes = $derived(data?.marks.filter((m) => m.kind === FOOTNOTE) ?? [])
   const tabs = $derived(
     [
-      (data?.notes.length || data?.mentions.length || places.length) && 'notes',
+      (data?.notes.length || data?.mentions.length || places.length || persons.length) && 'notes',
       crossRefs.length && 'crossrefs',
       footnotes.length && 'footnotes',
     ].filter(Boolean) as Tab[],
@@ -308,6 +312,15 @@
             {/each}
           </section>
         {/if}
+        {#if persons.length}
+          <section class="places" class:first={places.length} aria-label="People mentioned">
+            {#each persons as p (p.key)}
+              <button class="place-chip pressable" onclick={() => nav.push({ kind: 'family', person: p.key })}>
+                <User size={15} strokeWidth={2.2} /><span>{p.name}</span>
+              </button>
+            {/each}
+          </section>
+        {/if}
         {#if places.length}
           <section class="places" aria-label="Places mentioned">
             {#each places as p (p.id)}
@@ -403,6 +416,7 @@
   .note:first-child { padding-top: 4px; }
   .places { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 14px; --ink: var(--tint); }
   :global([data-theme='dark']) .places { --ink: color-mix(in srgb, var(--tint) 65%, white); }
+  .places.first { padding-bottom: 2px; }
   .place-chip {
     display: inline-flex;
     align-items: center;

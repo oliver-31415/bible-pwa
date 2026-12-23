@@ -1,0 +1,27 @@
+Family Trees — Third-Party Licenses and Attributions
+
+The people and family links in assets/people/people.json are derived from the
+open dataset below. No scripture text is included.
+
+-----------------------------------------------------------
+STEPBible Data: TIPNR (Translators Individualised Proper Names with all
+References)
+-----------------------------------------------------------
+Source:  https://www.STEPBible.org/
+Repo:    https://github.com/STEPBible/STEPBible-Data
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Attribution:
+  Data created by www.STEPBible.org based on work at Tyndale House, Cambridge
+  (CC BY 4.0). Source: https://STEPBible.github.io/STEPBible-Data.
+
+Summary of Changes Made (per CC BY 4.0):
+  1. Kept the people and groups, and reformatted them as JSON with their names,
+     short descriptions, relatives and verse references.
+  2. Removed unnamed filler people and inferred relatives, corrected some names
+     and descriptions, and added Clopas and Cleopas.
+  3. Undid the dataset's own choices where passages can be read more than one
+     way, so that the plain trees hold what the passages say. The alternative
+     readings, their descriptions and the charts were written for this app and
+     are not STEPBible's.
