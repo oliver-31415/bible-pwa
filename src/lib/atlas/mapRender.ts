@@ -4,7 +4,7 @@
  * All coordinates in `renderMap` are in CSS pixels; the backing canvas is scaled by `devicePixelRatio`.
  */
 
-import { atlasAssetUrl, type AtlasGeo, type GeoLayer, type Journey, type Place } from './atlas'
+import { atlasAssetUrl, type Area, type AtlasGeo, type GeoLayer, type Journey, type Place } from './atlas'
 
 export const UNITS = 4096
 export const WEST = -10
@@ -151,11 +151,11 @@ export class MapPaths {
   }
 }
 
-function addRing(path: Path2D, ring: readonly number[], close: boolean) {
+function addRing(path: Path2D, ring: readonly number[], close: boolean, scale = 1000) {
   if (ring.length < 4) return
-  path.moveTo(u(ring[0] / 1000), v(ring[1] / 1000))
+  path.moveTo(u(ring[0] / scale), v(ring[1] / scale))
   for (let i = 2; i + 1 < ring.length; i += 2) {
-    path.lineTo(u(ring[i] / 1000), v(ring[i + 1] / 1000))
+    path.lineTo(u(ring[i] / scale), v(ring[i + 1] / scale))
   }
   if (close) path.closePath()
 }
@@ -172,6 +172,47 @@ function buildLayerPaths(layer: GeoLayer): LayerPaths {
   for (const r of layer.rivers) addRing(rivers, r, false)
 
   return { land, lakes, rivers }
+}
+
+const areaPaths = new WeakMap<Area, Path2D>()
+
+/** An area's outline, or a river's course, in map units; built once. */
+function areaPath(a: Area): Path2D {
+  let path = areaPaths.get(a)
+  if (!path) {
+    path = new Path2D()
+    for (const r of a.rings) addRing(path, r, true, 10_000)
+    for (const l of a.lines) addRing(path, l, false, 10_000)
+    areaPaths.set(a, path)
+  }
+  return path
+}
+
+/** Whether a point in map units is inside an area. */
+export function inArea(a: Area, x: number, y: number): boolean {
+  let inside = false
+  for (const r of a.rings) {
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      const yi = v(r[i + 1] / 10_000)
+      const yj = v(r[j + 1] / 10_000)
+      if (yi > y === yj > y) continue
+      const xi = u(r[i] / 10_000)
+      if (x < ((u(r[j] / 10_000) - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+    }
+  }
+  return inside
+}
+
+/** Where a place's name goes when it isn't chosen: its point, unless that's outside its own borders. */
+export function namePoint(p: Place): { lon: number; lat: number } {
+  return p.area?.off ? { lon: p.area.at[0], lat: p.area.at[1] } : { lon: p.lon!, lat: p.lat! }
+}
+
+/** Whether the chosen place is drawn as its area at this zoom: too small to make out, it keeps its mark. */
+function showsArea(p: Place, c: Camera): boolean {
+  if (!p.area) return false
+  const [w, s, e, n] = p.area.bounds
+  return Math.max(u(e) - u(w), v(s) - v(n)) * c.scale >= 18
 }
 
 interface Vec2 {
@@ -330,6 +371,7 @@ export function placeSubtitle(p: Place): string {
   }
   if (!p.located) parts.push('Site unknown')
   else if (p.uncertain) parts.push('Uncertain site')
+  else if (p.area?.rough) parts.push('Approximate borders')
   return parts.join(' · ')
 }
 
@@ -374,11 +416,13 @@ export function fitBounds(
   topInset: number,
   bottomInset = 0,
   fallback: Camera | null = null,
+  /** The most of the height `bottomInset` may take. */
+  mostBelow = 0.45,
 ): Camera {
   const w = Math.max(u(east) - u(west), 0.02)
   const h = Math.max(v(south) - v(north), 0.02)
   const inset = Math.min(topInset, height * 0.35)
-  const below = Math.min(bottomInset, height * 0.45)
+  const below = Math.min(bottomInset, height * mostBelow)
   const availH = Math.max(1, height - inset - below)
   const s = clampScale(Math.min(width / w, availH / h) * 0.86, width, height)
   return clampCamera(
@@ -389,6 +433,21 @@ export function fitBounds(
     height,
     fallback,
   )
+}
+
+/** The view of a chosen area: all of it, in the part of the map the sheet leaves free. */
+export function fitArea(a: Area, width: number, height: number, topInset: number, sheet: number, fallback: Camera | null = null): Camera {
+  const [w, s, e, n] = a.bounds
+  // A small valley still has some country round it.
+  const padX = Math.max((e - w) * 0.06, (0.05 - (e - w)) / 2)
+  const padY = Math.max((n - s) * 0.06, (0.05 - (n - s)) / 2)
+  const all = fitBounds(w - padX, s - padY, e + padX, n + padY, width, height, topInset, sheet, fallback, 0.62)
+  const free = height - Math.min(sheet, height * 0.62)
+  if (toScreenY(all, height, v(a.at[1])) < free - 16) return all
+  // The map's edge stops it coming clear of the sheet (Arabia, the Nile): in closer, down from its northern border.
+  const north = topInset + 28
+  const scale = Math.max(all.scale, (height - north) / (MAP_BOTTOM - v(n)))
+  return clampCamera(u(a.at[0]), v(n) + (height / 2 - north) / scale, scale, width, height, fallback)
 }
 
 function rectsOverlap(a: Rect, b: Rect): boolean {
@@ -413,6 +472,8 @@ export interface RenderInput {
   focused?: boolean
   /** Height of the translucent header and chips over the top of the map, kept clear of labels. */
   topInset?: number
+  /** Height of the place sheet over the bottom of it, which a chosen region's name keeps above. */
+  bottomInset?: number
   eventPlaces: ReadonlySet<string>
   alternatives: boolean
   route: JourneyRoute | null
@@ -437,6 +498,7 @@ export function renderMap(input: RenderInput): void {
     selected,
     focused = false,
     topInset = 0,
+    bottomInset = 0,
     eventPlaces,
     alternatives,
     route,
@@ -452,6 +514,10 @@ export function renderMap(input: RenderInput): void {
 
   drawBase(ctx, width, height, c, paths, colors, relief, reliefLevant)
 
+  // The chosen region, sea or river itself, under every name.
+  const area = !route && selected && showsArea(selected, c) ? selected.area! : null
+  if (area) drawArea(ctx, width, height, c, area, colors)
+
   drawn.length = 0
   if (route) drawJourney(ctx, width, height, c, route, colors, drawn)
 
@@ -464,6 +530,7 @@ export function renderMap(input: RenderInput): void {
     orderedPlaces,
     projected,
     selected,
+    area,
     eventPlaces,
     alternatives && !route,
     colors,
@@ -472,6 +539,7 @@ export function renderMap(input: RenderInput): void {
     route !== null,
     focused,
     topInset,
+    bottomInset,
   )
 }
 
@@ -573,6 +641,35 @@ function drawBase(
   } else {
     drawLayer(p.world, relief, WEST, SOUTH, EAST, NORTH)
   }
+}
+
+/** The chosen area: tinted, with an outline that reads over the coast and relief. A river: its course, thickened. */
+function drawArea(ctx: CanvasRenderingContext2D, width: number, height: number, c: Camera, a: Area, colors: MapColors) {
+  const path = areaPath(a)
+  const px = 1 / c.scale
+  ctx.save()
+  ctx.translate(width / 2 - c.x * c.scale, height / 2 - c.y * c.scale)
+  ctx.scale(c.scale, c.scale)
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  if (a.lines.length > 0) {
+    ctx.strokeStyle = withAlpha(colors.marker, 0.25)
+    ctx.lineWidth = 9 * px
+    ctx.stroke(path)
+    ctx.strokeStyle = colors.marker
+    ctx.lineWidth = 2.5 * px
+    ctx.stroke(path)
+  } else {
+    ctx.fillStyle = withAlpha(colors.marker, 0.2)
+    ctx.fill(path, 'evenodd')
+    ctx.strokeStyle = withAlpha(colors.halo, 0.7)
+    ctx.lineWidth = 4 * px
+    ctx.stroke(path)
+    ctx.strokeStyle = colors.marker
+    ctx.lineWidth = 2 * px
+    ctx.stroke(path)
+  }
+  ctx.restore()
 }
 
 function drawRelief(
@@ -730,7 +827,7 @@ function drawJourney(
   }
 }
 
-type StyleKey = 'town' | 'major' | 'region' | 'sea' | 'number'
+type StyleKey = 'chosen' | 'town' | 'major' | 'region' | 'sea' | 'number'
 
 function applyTextStyle(ctx: CanvasRenderingContext2D, key: StyleKey, colors: MapColors): { h: number; halo: boolean; color: string } {
   const supportsSpacing = 'letterSpacing' in ctx
@@ -746,6 +843,11 @@ function applyTextStyle(ctx: CanvasRenderingContext2D, key: StyleKey, colors: Ma
       ctx.font = `600 14px ${colors.uiFont}`
       setSpacing('0px')
       return { h: 18, halo: true, color: colors.label }
+    // A chosen land, sea or river, told apart from the towns in it.
+    case 'chosen':
+      ctx.font = `italic 600 17px ${colors.readingFont}`
+      setSpacing('0.5px')
+      return { h: 22, halo: true, color: colors.marker }
     case 'region':
       ctx.font = `italic 400 13px ${colors.readingFont}`
       setSpacing('1px')
@@ -770,6 +872,8 @@ function drawLabels(
   places: readonly Place[],
   projected: ReadonlyMap<string, Vec2>,
   selected: Place | null,
+  /** The chosen place's area when it's drawn: its name is centred in it, with no mark. */
+  area: Area | null,
   eventPlaces: ReadonlySet<string>,
   alternatives: boolean,
   colors: MapColors,
@@ -778,6 +882,7 @@ function drawLabels(
   placesFirst: boolean,
   focused: boolean,
   topInset: number,
+  bottomInset: number,
 ) {
   // The header and chips are translucent: a name drawn under them is hard to read, so that band counts as taken.
   const taken: Rect[] = topInset > 0 ? [{ left: -1e5, top: -1e5, right: 1e5, bottom: topInset }] : []
@@ -852,7 +957,30 @@ function drawLabels(
 
   ctx.save()
 
-  if (selected && selected.located) {
+  // A chosen area's name sits in the middle of it, under one too small to hold it, or beside a river.
+  const areaName = (): { x: number; y: number; rect: Rect } | null => {
+    if (!selected || !area) return null
+    const m = measure(selected.name, 'chosen')
+    let ox = toScreenX(c, width, u(area.at[0]))
+    let oy = toScreenY(c, height, v(area.at[1]))
+    const [w, s, e, n] = area.bounds
+    if (area.lines.length > 0) ox += 12 + m.w / 2
+    else if ((v(s) - v(n)) * c.scale < m.h * 2 || (u(e) - u(w)) * c.scale < m.w * 0.6) {
+      oy = toScreenY(c, height, v(s)) + m.h * 0.8
+    }
+    // Where its middle is out of sight but part of it isn't (an empire, or a map moved along), it goes there.
+    const x = Math.max(8 + m.w / 2, Math.min(width - 8 - m.w / 2, ox))
+    const y = Math.max(topInset + m.h, Math.min(height - bottomInset - m.h, oy))
+    if ((x !== ox || y !== oy) && inArea(area, (x - width / 2) / c.scale + c.x, (y - height / 2) / c.scale + c.y)) {
+      ox = x
+      oy = y
+    }
+    return { x: ox - m.w / 2, y: oy, rect: { left: ox - m.w / 2 - 4, top: oy - m.h / 2, right: ox + m.w / 2 + 4, bottom: oy + m.h / 2 } }
+  }
+
+  const chosenName = areaName()
+  if (chosenName) taken.push(chosenName.rect)
+  else if (selected && selected.located) {
     const ox = toScreenX(c, width, u(selected.lon!))
     const oy = toScreenY(c, height, v(selected.lat!))
     const m = measure(selected.name, 'major')
@@ -942,7 +1070,10 @@ function drawLabels(
 
   if (placesFirst) drawAreas()
 
-  if (selected && selected.located) {
+  if (selected && chosenName) {
+    drawText(selected.name, 'chosen', chosenName.x, chosenName.y)
+    drawn.push({ place: selected, rect: chosenName.rect })
+  } else if (selected && selected.located) {
     const ox = toScreenX(c, width, u(selected.lon!))
     const oy = toScreenY(c, height, v(selected.lat!))
     ctx.beginPath()

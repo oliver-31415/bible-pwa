@@ -7,14 +7,17 @@ import {
   parseJourneys,
   plainName,
   unpackRef,
+  type RawAreas,
   type RawAtlas,
   type RawJourneys,
 } from './atlas'
+import { fitArea, inArea, namePoint, placeSubtitle, u, v } from './mapRender'
 
 const atlasDir = resolve(process.cwd(), 'public/atlas')
 const rawAtlas = JSON.parse(readFileSync(resolve(atlasDir, 'atlas.json'), 'utf8')) as RawAtlas
 const rawJourneys = JSON.parse(readFileSync(resolve(atlasDir, 'journeys.json'), 'utf8')) as RawJourneys
-const atlas = parseAtlas(rawAtlas, rawJourneys)
+const rawAreas = JSON.parse(readFileSync(resolve(atlasDir, 'areas.json'), 'utf8')) as RawAreas
+const atlas = parseAtlas(rawAtlas, rawJourneys, rawAreas)
 
 function mentionNames(book: number, chapter: number, verse: number, text: string) {
   return atlas.mentions(book, chapter, verse, text).map((m) => [text.slice(m.start, m.end), m.place.name])
@@ -194,5 +197,63 @@ describe('finding journeys', async () => {
     expect(az.indexOf('The Exodus from Egypt')).toBeLessThan(az.indexOf('Jacob to Haran and back'))
     const stops = findJourneys(atlas.journeys, { order: 'stops' }).map((j) => j.named.length)
     expect(stops).toEqual([...stops].sort((a, b) => b - a))
+  })
+})
+
+describe('atlas areas', () => {
+  const place = (name: string, kind: string) =>
+    atlas.places.filter((p) => p.name === name && p.kind === kind).sort((a, b) => b.rank - a.rank)[0]
+  const holds = (name: string, lon: number, lat: number, kind = 'region') => inArea(place(name, kind).area!, u(lon), v(lat))
+
+  it('gives the main regions borders round the towns in them', () => {
+    expect(holds('Galilee', 35.3, 32.7)).toBe(true) // Nazareth
+    expect(holds('Galilee', 35.23, 31.78)).toBe(false) // Jerusalem
+    expect(holds('Moab', 35.78, 31.5)).toBe(true) // Dibon
+    expect(holds('Philistia', 34.65, 31.75)).toBe(true) // Ashdod
+    expect(holds('Asia', 27.34, 37.94)).toBe(true) // Ephesus
+    expect(holds('Egypt', 31.25, 29.85)).toBe(true) // Memphis
+  })
+
+  it('stops a land at the shore, and a sea at its islands', () => {
+    expect(holds('Philistia', 34.3, 31.75)).toBe(false)
+    expect(holds('Moab', 35.48, 31.5)).toBe(false) // the Dead Sea
+    expect(holds('Great Sea', 33.2, 35.0, 'water')).toBe(false) // Cyprus
+    expect(holds('Great Sea', 30, 34, 'water')).toBe(true)
+  })
+
+  it('gives rivers lines, towns nothing, and only borders the word approximate', () => {
+    expect(place('Jordan', 'water').area?.lines.length).toBeGreaterThan(0)
+    expect(place('Jerusalem', 'settlement').area).toBeNull()
+    expect(placeSubtitle(place('Moab', 'region'))).toBe('Region · Approximate borders')
+    expect(placeSubtitle(place('Cyprus', 'region'))).toBe('Region')
+  })
+
+  it('names a region inside its borders', () => {
+    for (const p of atlas.places) {
+      if (!p.area?.rings.length) continue
+      const at = namePoint(p)
+      expect(inArea(p.area, u(at.lon), v(at.lat)), p.name).toBe(true)
+    }
+  })
+
+  it('still opens without the areas file', () => {
+    expect(parseAtlas(rawAtlas, rawJourneys).places.every((p) => p.area === null)).toBe(true)
+  })
+
+  it('shows some of the border of every area above the sheet', () => {
+    const [w, h, top, sheet] = [393, 852, 100, 528]
+    for (const p of atlas.places) {
+      if (!p.area) continue
+      const c = fitArea(p.area, w, h, top, sheet)
+      const shown = [...p.area.rings, ...p.area.lines].some((r) =>
+        r.some((_, i) => {
+          if (i % 2) return false
+          const x = (u(r[i] / 10_000) - c.x) * c.scale + w / 2
+          const y = (v(r[i + 1] / 10_000) - c.y) * c.scale + h / 2
+          return x > 0 && x < w && y > top && y < h - sheet
+        }),
+      )
+      expect(shown, p.name).toBe(true)
+    }
   })
 })

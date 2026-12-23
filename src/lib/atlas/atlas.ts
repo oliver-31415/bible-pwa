@@ -22,6 +22,21 @@ export interface Alternative {
   readonly lat: number
 }
 
+/** The shape of a place that isn't a point: a region's borders, an island's or lake's shore, a river's course. */
+export interface Area {
+  /** Where its name sits when it's chosen: [longitude, latitude]. */
+  readonly at: readonly [number, number]
+  /** Outlines, and holes in them; or a river's or road's lines. Degrees × 10,000, longitude then latitude. */
+  readonly rings: readonly number[][]
+  readonly lines: readonly number[][]
+  /** Its borders are approximate: a land's, rather than a shore. */
+  readonly rough: boolean
+  /** The place's own point is outside it, so its name always goes at `at`. */
+  readonly off: boolean
+  /** Degrees: west, south, east, north. */
+  readonly bounds: readonly [number, number, number, number]
+}
+
 export interface Place {
   readonly id: string
   readonly name: string
@@ -44,6 +59,8 @@ export interface Place {
   readonly uncertain: boolean
   /** The eras it's part of the story in. */
   readonly periods: ReadonlySet<number>
+  /** Its shape, for one that isn't a point. */
+  readonly area: Area | null
 }
 
 export interface AtlasEvent {
@@ -157,6 +174,10 @@ export interface RawJourneys {
     uncertain?: boolean
     stops: ({ place: string; refs?: number[] } | { lon: number; lat: number })[]
   }[]
+}
+
+export interface RawAreas {
+  areas: Record<string, { at: number[]; rings?: number[][]; lines?: number[][]; rough?: boolean; off?: boolean }>
 }
 
 export interface RawGeo {
@@ -370,7 +391,29 @@ export class Atlas {
 }
 
 /** Parses `atlas.json` (and optionally `journeys.json`), omitting the "Between the Testaments" era and Apocrypha refs. */
-export function parseAtlas(raw: RawAtlas, rawJourneys?: RawJourneys | null): Atlas {
+function parseArea(raw: RawAreas['areas'][string] | undefined): Area | null {
+  const shapes = raw?.rings ?? raw?.lines
+  if (!raw || !shapes?.length) return null
+  let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const r of shapes) {
+    for (let i = 0; i + 1 < r.length; i += 2) {
+      w = Math.min(w, r[i])
+      e = Math.max(e, r[i])
+      s = Math.min(s, r[i + 1])
+      n = Math.max(n, r[i + 1])
+    }
+  }
+  return {
+    at: [raw.at[0], raw.at[1]],
+    rings: raw.rings ?? [],
+    lines: raw.lines ?? [],
+    rough: raw.rough === true,
+    off: raw.off === true,
+    bounds: [w / 10_000, s / 10_000, e / 10_000, n / 10_000],
+  }
+}
+
+export function parseAtlas(raw: RawAtlas, rawJourneys?: RawJourneys | null, rawAreas?: RawAreas | null): Atlas {
   const periods: Period[] = []
   const periodMap = new Map<number, number>()
   raw.periods.forEach((p, oldIdx) => {
@@ -422,6 +465,7 @@ export function parseAtlas(raw: RawAtlas, rawJourneys?: RawJourneys | null): Atl
       modern: p.modern ?? '',
       alternatives: (p.alternatives ?? []).map((a) => ({ name: a.name ?? '', lon: a.lon, lat: a.lat })),
       rank: p.rank ?? 0,
+      area: lon !== null && lat !== null ? parseArea(rawAreas?.areas[p.id]) : null,
       refs,
       refPeriods,
       located: lon !== null && lat !== null,
@@ -525,7 +569,7 @@ export function atlasAssetUrl(relativePath: string): string {
 let atlasPromise: Promise<Atlas> | null = null
 let geoPromise: Promise<AtlasGeo> | null = null
 
-/** Loads `atlas.json` and `journeys.json` once and caches the result. */
+/** Loads `atlas.json`, `journeys.json` and `areas.json` once and caches the result. */
 export function loadAtlas(): Promise<Atlas> {
   if (!atlasPromise) {
     atlasPromise = Promise.all([
@@ -536,8 +580,12 @@ export function loadAtlas(): Promise<Atlas> {
       fetch(atlasAssetUrl('atlas/journeys.json'))
         .then((r) => (r.ok ? (r.json() as Promise<RawJourneys>) : null))
         .catch(() => null),
+      // Without it, regions are marked with a point.
+      fetch(atlasAssetUrl('atlas/areas.json'))
+        .then((r) => (r.ok ? (r.json() as Promise<RawAreas>) : null))
+        .catch(() => null),
     ])
-      .then(([rawAtlas, rawJourneys]) => parseAtlas(rawAtlas, rawJourneys))
+      .then(([rawAtlas, rawJourneys, rawAreas]) => parseAtlas(rawAtlas, rawJourneys, rawAreas))
       .catch((err) => {
         atlasPromise = null
         throw err

@@ -187,3 +187,9 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
 - theme-color tags are replaced rather than edited when the status-bar colour changes (iOS kept the launch colour).
 - Status bar: switched to black-translucent after a lab test on iOS 27 showed it see-through with the clock's colour following the page beneath, live; "default" kept the launch colour (theme-color is read only on coming to the front).
 - iOS saves a web app's status-bar style when it's added to the Home Screen, so the switch needs the app re-added. In that mode iOS 27 moves the web view up under the status bar without growing it: the bottom 62 pt shows the page's own background, which now continues an open sheet, or the dimmed page under an alert.
+
+## Atlas: regions have borders (both apps)
+- A chosen land, island, sea, lake or river shows its shape (tint and outline; a thickened line for rivers) with its name in italics in the middle, instead of a dot. Data: atlas/areas.json, from bible-app/tools/atlas/areas.py; keep the two copies identical.
+- The map frames the whole shape in the space the sheet leaves. One that can't clear the sheet (the map ends to the south) is framed down from its northern border.
+- Lands say "Approximate borders". A shape under 18 px on screen goes back to the dot; towns always have dots.
+- Android: the place sheet no longer dims the map, and takes at most half the screen.

@@ -43,8 +43,10 @@
     MapPaths,
     clampCamera,
     clampScale,
+    fitArea,
     fitBounds,
     loadRelief,
+    namePoint,
     placeSubtitle,
     readMapColors,
     renderMap,
@@ -179,7 +181,9 @@
     const m = new Map<string, { x: number; y: number }>()
     if (!atlas) return m
     for (const p of atlas.places) {
-      if (p.located) m.set(p.id, { x: u(p.lon!), y: v(p.lat!) })
+      if (!p.located) continue
+      const at = namePoint(p)
+      m.set(p.id, { x: u(at.lon), y: v(at.lat) })
     }
     return m
   })
@@ -257,6 +261,10 @@
 
   function flyToPlace(p: Place) {
     if (!p.located || width <= 0 || height <= 0) return
+    if (p.area) {
+      fly(fitArea(p.area, width, height, topInset, height * 0.62, camera))
+      return
+    }
     const lon = p.lon!
     const lat = p.lat!
     const s = Math.max(camera?.scale ?? 0, clampScale(width / (u(lon + 1.2) - u(lon - 1.2)), width, height))
@@ -369,9 +377,14 @@
     untrack(() => {
       camera = fitBounds(24, 22, 52, 40, w, h, topInset, 0, null)
       drawNow()
-      const p = selectedId ? a.placeById.get(selectedId) : null
-      if (p) flyToPlace(p)
-      else if (topicIds?.length || chapterKey > 0 || period >= 0) frame()
+      // Once the chips that arrive with the atlas have been measured, so the view keeps clear of them.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const p = selectedId ? a.placeById.get(selectedId) : null
+          if (p) flyToPlace(p)
+          else if (topicIds?.length || chapterKey > 0 || period >= 0) frame()
+        }),
+      )
     })
   })
 
@@ -415,6 +428,7 @@
       selected: marked,
       focused: (chapterKey > 0 || (topicIds?.length ?? 0) > 0) && !journey,
       topInset,
+      bottomInset: sheetOpen && !journey ? height * 0.62 : 0,
       eventPlaces,
       alternatives,
       route,
@@ -446,6 +460,7 @@
     void width
     void height
     void topInset
+    void sheetOpen
     scheduleDraw()
   })
 
