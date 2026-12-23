@@ -209,6 +209,33 @@ export function namePattern(name: string): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'iu')
 }
 
+const namePatterns = new Map<string, RegExp>()
+
+/**
+ * Where `names` are in `text`, as whole words starting with a capital, in order. An earlier name keeps its words from
+ * a later one, and none are found in the `taken` stretches.
+ */
+export function findNames<T>(text: string, names: readonly { name: string; of: T }[], taken: readonly { start: number; end: number }[] = []) {
+  const used = new Uint8Array(text.length)
+  for (const t of taken) used.fill(1, t.start, t.end)
+  const found: { start: number; end: number; of: T }[] = []
+  for (const { name, of } of names) {
+    let pattern = namePatterns.get(name)
+    if (!pattern) {
+      pattern = new RegExp(namePattern(name).source, 'giu')
+      namePatterns.set(name, pattern)
+    }
+    for (const m of text.matchAll(pattern)) {
+      const start = m.index
+      const end = start + m[0].length
+      if (!UPPER.test(text[start]) || used.subarray(start, end).includes(1)) continue
+      used.fill(1, start, end)
+      found.push({ start, end, of })
+    }
+  }
+  return found.sort((a, b) => a.start - b.start)
+}
+
 /** The book, chapter and verse of a packed reference. */
 export function unpackRef(ref: number): { book: number; chapter: number; verse: number } {
   return {
@@ -228,7 +255,6 @@ export class Atlas {
 
   private readonly byChapter = new Map<number, { pos: number; place: Place }[]>()
   private readonly byVerse = new Map<number, Place[]>()
-  private readonly namePatterns = new Map<string, RegExp>()
 
   constructor(periods: Period[], places: Place[], events: AtlasEvent[], journeys: Journey[] = []) {
     this.periods = periods
@@ -337,34 +363,7 @@ export class Atlas {
       }
     }
     names.sort((a, b) => b.name.length - a.name.length || b.place.rank - a.place.rank)
-
-    const taken = new Uint8Array(text.length)
-    const found: Mention[] = []
-    for (const { name, place } of names) {
-      let pattern = this.namePatterns.get(name)
-      if (!pattern) {
-        const base = namePattern(name)
-        pattern = new RegExp(base.source, 'giu')
-        this.namePatterns.set(name, pattern)
-      }
-      for (const m of text.matchAll(pattern)) {
-        const start = m.index!
-        const end = start + m[0].length
-        if (!UPPER.test(text[start])) continue
-        let overlap = false
-        for (let i = start; i < end; i++) {
-          if (taken[i]) {
-            overlap = true
-            break
-          }
-        }
-        if (overlap) continue
-        for (let i = start; i < end; i++) taken[i] = 1
-        found.push({ start, end, place })
-      }
-    }
-    found.sort((a, b) => a.start - b.start)
-    return found
+    return findNames(text, names.map((n) => ({ name: n.name, of: n.place }))).map(({ start, end, of }) => ({ start, end, place: of }))
   }
 
   /** Places whose name, other names or modern name start a word with `query`. */

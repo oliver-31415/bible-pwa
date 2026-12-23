@@ -86,12 +86,13 @@
   }
 
   type Bit = { text: string; src: number; mark?: VerseMark }
-  type Mention = { start: number; end: number; place: { id: string; name: string } }
+  /** A place or person named in the text, and what tapping the name opens. */
+  type Mention = { start: number; end: number; place?: string; person?: string }
   /** A run of a verse's text, from character `src`; `glue` keeps it on the line of the word before (an em dash). */
-  type Segment = { text: string; src: number; place?: Mention['place']; glue: boolean }
+  type Segment = { text: string; src: number; name?: Mention; glue: boolean }
 
   /**
-   * A run of text cut where place names start and end, so each can be a link, and before an em dash that follows a
+   * A run of text cut where names start and end, so each can be a link, and before an em dash that follows a
    * word, so the dash can be glued to it: left alone, a line can break before the dash and strand it.
    */
   function segments(text: string, src: number, mentions: Mention[]): Segment[] {
@@ -109,8 +110,8 @@
     for (let k = 0; k < sorted.length - 1; k++) {
       const [a, b] = [sorted[k], sorted[k + 1]]
       if (a >= b) continue
-      const place = mentions.find((m) => m.start - src <= a && m.end - src >= b)?.place
-      out.push({ text: text.slice(a, b), src: src + a, place, glue: a > 0 && text[a] === '—' && /\S/.test(text[a - 1]) })
+      const name = mentions.find((m) => m.start - src <= a && m.end - src >= b)
+      out.push({ text: text.slice(a, b), src: src + a, name, glue: a > 0 && text[a] === '—' && /\S/.test(text[a - 1]) })
     }
     return out
   }
@@ -135,6 +136,7 @@
   import LinkedNote from '../ui/LinkedNote.svelte'
   import type { FoundReference } from '../types'
   import { loadAtlas } from '../atlas/atlas'
+  import { loadPeople, type People } from '../people/people'
   import { spanBetween, within, wordAround, type WordSpan } from '../original/match'
   import { seedNoteText } from '../original/study'
 
@@ -150,6 +152,7 @@
     ontap,
     onwords,
     onplace,
+    onperson,
     onblank,
     ondraftdone,
     ontopicsfor,
@@ -170,6 +173,8 @@
     onwords: (span: WordSpan | null) => void
     /** A place name in the text tapped. */
     onplace: (verse: number, placeId: string) => void
+    /** Someone's name in the text tapped. */
+    onperson: (verse: number, key: string) => void
     /** A tap on the page off the verses (a heading, the margin). */
     onblank?: () => void
     ondraftdone: () => void
@@ -287,21 +292,26 @@
     return null
   }
 
-  // Place names the atlas knows, underlined and opening it; worked out per chapter, once the atlas has loaded.
+  // Places the atlas knows and people in the family trees, underlined and opening them; worked out per chapter, once
+  // both have loaded. A town and a man of the same name are told apart by the verses each is listed for.
   let atlas = $state<Awaited<ReturnType<typeof loadAtlas>> | null>(null)
+  let people = $state.raw<People | null>(null)
   $effect(() => {
-    if (s.placeLinks && !atlas) loadAtlas().then((a) => (atlas = a)).catch(() => {})
+    if ((s.placeLinks || s.personLinks) && !atlas) loadAtlas().then((a) => (atlas = a)).catch(() => {})
+    if (s.personLinks && !people) loadPeople().then((p) => (people = p)).catch(() => {})
   })
   const mentions = $derived.by(() => {
     const m = new Map<number, Mention[]>()
-    if (!atlas || !s.placeLinks) return m
+    if (!atlas || !(s.placeLinks || s.personLinks)) return m
     for (const v of verses) {
-      const found = atlas.mentions(book, chapter, v.verse, v.text)
+      const places = atlas.mentions(book, chapter, v.verse, v.text)
+      const found: Mention[] = s.placeLinks ? places.map((x) => ({ start: x.start, end: x.end, place: x.place.id })) : []
+      if (people && s.personLinks) for (const x of people.mentions(book, chapter, v.verse, v.text, places)) found.push({ start: x.start, end: x.end, person: x.person.key })
       if (found.length) m.set(v.verse, found)
     }
     return m
   })
-  function placeClick(e: MouseEvent, v: number, id: string) {
+  function nameClick(e: MouseEvent, v: number, name: Mention) {
     clearTimeout(pressTimer)
     e.stopPropagation()
     if (pressed && performance.now() - releasedAt < 700) {
@@ -309,7 +319,8 @@
       return
     }
     pressed = false
-    onplace(v, id)
+    if (name.place) onplace(v, name.place)
+    else if (name.person) onperson(v, name.person)
   }
 
   // Long press: chooses the word under the finger, without the context menu iOS would show.
@@ -738,7 +749,7 @@
         >
           {#each splitVerse(row.verse, row.inner, s.footnoteMarkers ? footnotes.get(v) ?? [] : []) as piece, k}
             {#if k > 0}<h3 class="heading inner">{row.inner[k - 1].text}</h3>{/if}
-            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" aria-label="Footnote {bit.text}" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{#each segments(bit.text, bit.src, mentions.get(v) ?? []) as g}{#if g.glue}{'\u2060'}{/if}{#if g.place}{@const id = g.place.id}<span class="place" role="link" tabindex="-1" data-o={g.src} onclick={(e) => placeClick(e, v, id)} onkeydown={() => {}}>{g.text}</span>{:else}<span data-o={g.src}>{g.text}</span>{/if}{/each}{/if}{/each}</p>
+            <p>{#if k === 0 && s.verseNumbers}<sup class="num">{v}</sup>{' '}{/if}{#each piece as bit}{#if bit.mark}{@const m = bit.mark}<button class="fn" aria-label="Footnote {bit.text}" onpointerdown={(e) => e.stopPropagation()} onclick={(e) => { e.stopPropagation(); nav.open({ kind: 'study', ref: { book, chapter }, start: v, end: v, place: { tab: 'footnotes' } }); }}>{bit.text}</button>{:else}{#each segments(bit.text, bit.src, mentions.get(v) ?? []) as g}{#if g.glue}{'\u2060'}{/if}{#if g.name}{@const name = g.name}<span class="place" role="link" tabindex="-1" data-o={g.src} onclick={(e) => nameClick(e, v, name)} onkeydown={() => {}}>{g.text}</span>{:else}<span data-o={g.src}>{g.text}</span>{/if}{/each}{/if}{/each}</p>
           {/each}
         </div>
       </div>
@@ -902,7 +913,7 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .note-text { font: var(--t-subhead); line-height: 21px; color: var(--label-2); min-height: 6px; }
   .end { height: 40px; }
-  /* Place names the atlas knows: a quiet dotted line, in the accent colour. */
+  /* Names of places and people: a quiet dotted line, in the accent colour. */
   .place {
     text-decoration: underline dotted color-mix(in srgb, var(--tint) 75%, transparent);
     text-decoration-thickness: 1.5px;

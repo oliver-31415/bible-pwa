@@ -7,8 +7,12 @@
     ArrowRight,
     ChevronLeft,
     ChevronRight,
+    Crown,
+    Landmark,
+    Layers,
     Map as MapIcon,
     Route,
+    Ruler,
     Search,
     Shield,
     User,
@@ -38,6 +42,8 @@
     type JourneyKind,
     type JourneyOrder,
   } from '../atlas/atlas'
+  import { landsIn, loadLands, searchLands, type Land, type LandMap } from '../atlas/lands'
+  import { apartLabel, distanceAlong, distanceLabel, journeyLabel, legLabel, legs, scaleBar, unitsFor } from '../atlas/distance'
   import {
     JourneyRoute,
     MapPaths,
@@ -45,6 +51,9 @@
     clampScale,
     fitArea,
     fitBounds,
+    inArea,
+    kmAcross,
+    landColor,
     loadRelief,
     namePoint,
     placeSubtitle,
@@ -66,7 +75,9 @@
     journey: startJourney,
     stop: startStop,
     era: startEra,
-  }: { book?: number; chapter?: number; place?: string; places?: string[]; title?: string; journey?: string; stop?: number; era?: number } = $props()
+    lands: startLands,
+    stage: startStage,
+  }: { book?: number; chapter?: number; place?: string; places?: string[]; title?: string; journey?: string; stop?: number; era?: number; lands?: string; stage?: number } = $props()
 
   // Register navigation title and status bar tone for this pushed screen.
   const depth = nav.stack.length - 1
@@ -105,6 +116,16 @@
   let journeyId = $state<string | null>(untrack(() => startJourney ?? null))
   let step = $state(untrack(() => startStop ?? -1))
   let journeyListOpen = $state(false)
+  // The lands of a time: which map, its stage, and the land chosen in it.
+  let landMaps = $state.raw<LandMap[]>([])
+  let landsId = $state<string | null>(untrack(() => startLands ?? null))
+  let stageAt = $state(untrack(() => startStage ?? 0))
+  let landAt = $state(-1)
+  let landListOpen = $state(false)
+  // Measuring from one place to another, picked by tapping or searching.
+  let fromId = $state<string | null>(null)
+  let toId = $state<string | null>(null)
+  const units = unitsFor(navigator.language)
   // The Journeys list's search and filters; the era starts at the map's each time the list opens.
   let journeyEra = $state(-1)
   let journeyKind = $state<JourneyKind>('any')
@@ -117,15 +138,28 @@
   let searchInput = $state<HTMLInputElement>()
   let placeSheet = $state<Sheet>()
   let journeySheet = $state<Sheet>()
+  let landSheet = $state<Sheet>()
   let width = $state(0)
   let height = $state(0)
   let topInset = $state(100)
   let panelHeight = $state(0)
+  let safeBottom = $state(0)
 
   // --- Derived atlas views ---
   const journey = $derived(journeyId && atlas ? (atlas.journeys.find((j) => j.id === journeyId) ?? null) : null)
   const at = $derived(journey ? Math.max(-1, Math.min(journey.named.length - 1, step)) : -1)
   const selectedPlace = $derived(selectedId && atlas ? (atlas.placeById.get(selectedId) ?? null) : null)
+
+  const landMap = $derived(landsId ? (landMaps.find((m) => m.id === landsId) ?? null) : null)
+  const landStage = $derived(landMap ? landMap.stages[Math.max(0, Math.min(landMap.stages.length - 1, stageAt))] : null)
+  const land = $derived<Land | null>(landStage?.lands[landAt] ?? null)
+  const fromPlace = $derived(fromId && atlas ? (atlas.placeById.get(fromId) ?? null) : null)
+  const toPlace = $derived(toId && atlas ? (atlas.placeById.get(toId) ?? null) : null)
+  const apart = $derived(
+    geo && fromPlace?.located && toPlace?.located
+      ? distanceAlong(geo, [{ lon: fromPlace.lon!, lat: fromPlace.lat! }, { lon: toPlace.lon!, lat: toPlace.lat! }])
+      : null,
+  )
 
   const topicPlaces = $derived.by<Place[]>(() => {
     if (!atlas || !topicIds?.length) return []
@@ -155,8 +189,13 @@
       }
       return out
     }
-    if (topicIds?.length) return topicPlaces
-    if (chapterKey > 0) return atlas.placesIn(Math.floor(chapterKey / 1000), chapterKey % 1000)
+    if (landMap && !fromPlace) {
+      // The towns of that time; the lands have names of their own.
+      const era = atlas.periods.findIndex((p) => p.id === landMap.period)
+      return atlas.places.filter((p) => p.located && p.kind !== 'region' && p.kind !== 'water' && (era < 0 || p.periods.has(era)))
+    }
+    if (topicIds?.length && !fromPlace) return topicPlaces
+    if (chapterKey > 0 && !fromPlace) return atlas.placesIn(Math.floor(chapterKey / 1000), chapterKey % 1000)
     if (period >= 0) return atlas.places.filter((p) => p.located && p.periods.has(period))
     return atlas.places.filter((p) => p.located)
   })
@@ -165,6 +204,9 @@
     if (!atlas || chapterKey <= 0) return []
     return atlas.journeysIn(Math.floor(chapterKey / 1000), chapterKey % 1000)
   })
+
+  const chapterLands = $derived(chapterKey > 0 ? landsIn(landMaps, Math.floor(chapterKey / 1000), chapterKey % 1000) : [])
+  const eraLands = $derived(period >= 0 && atlas ? landMaps.filter((m) => m.period === atlas!.periods[period].id) : [])
 
   const eventPlaces = $derived.by<Set<string>>(() => {
     const out = new Set<string>()
@@ -191,7 +233,8 @@
   const orderedPlaces = $derived.by(() => {
     const score = (p: Place) =>
       p.rank + (eventPlaces.has(p.id) ? 15 : 0) - (p.kind === 'region' || p.kind === 'water' ? 25 : 0)
-    return [...shown].sort((a, b) => score(b) - score(a))
+    const ends = [fromPlace, toPlace].filter((p): p is Place => p !== null)
+    return [...ends, ...[...shown].sort((a, b) => score(b) - score(a)).filter((p) => !ends.includes(p))]
   })
 
   const route = $derived(journey ? new JourneyRoute(journey, at) : null)
@@ -202,6 +245,8 @@
     if (!q) return [...shown].sort((a, b) => b.rank - a.rank)
     return atlas.search(q)
   })
+
+  const landResults = $derived(query === null || fromPlace ? [] : searchLands(landMaps, query))
 
   // Theme colors refreshed whenever settings change.
   let colors = $state<MapColors | null>(null)
@@ -315,6 +360,12 @@
     fly(fitBounds(minLon - pad, minLat - pad, maxLon + pad, maxLat + pad, width, height, topInset, panelHeight, camera))
   }
 
+  function frameLands() {
+    if (!landStage || width <= 0 || height <= 0) return
+    const [w, s, e, n] = landStage.view
+    fly(fitBounds(w, s, e, n, width, height, topInset, panelHeight, camera))
+  }
+
   function selectPlace(p: Place) {
     if (p.id !== selectedId) alternatives = false
     selectedId = p.id
@@ -328,8 +379,61 @@
     selectedId = null
     alternatives = false
     journeyListOpen = false
+    landsId = null
+    stopMeasuring()
     journeyId = j.id
     step = startAt
+  }
+
+  function openLands(m: LandMap, stage = 0, landIndex = -1) {
+    query = null
+    sheetOpen = false
+    selectedId = null
+    alternatives = false
+    landListOpen = false
+    journeyId = null
+    step = -1
+    stopMeasuring()
+    landsId = m.id
+    stageAt = stage
+    landAt = landIndex
+  }
+
+  function closeLands() {
+    landsId = null
+    landAt = -1
+    panelHeight = 0
+    frame()
+  }
+
+  function toStage(i: number) {
+    // The same people's land in the next stage stays chosen.
+    const name = land?.name
+    stageAt = i
+    landAt = name ? (landMap?.stages[i].lands.findIndex((l) => l.name === name) ?? -1) : -1
+  }
+
+  function measureFrom(p: Place) {
+    sheetOpen = false
+    selectedId = null
+    alternatives = false
+    fromId = p.id
+    toId = null
+  }
+
+  function measureTo(p: Place) {
+    if (!p.located || p.id === fromId || !fromPlace) return
+    toId = p.id
+    const f = fromPlace
+    const pad = Math.max(0.15, Math.hypot(p.lon! - f.lon!, p.lat! - f.lat!) * 0.12)
+    tick().then(() =>
+      fly(fitBounds(Math.min(f.lon!, p.lon!) - pad, Math.min(f.lat!, p.lat!) - pad, Math.max(f.lon!, p.lon!) + pad, Math.max(f.lat!, p.lat!) + pad, width, height, topInset, panelHeight, camera)),
+    )
+  }
+
+  function stopMeasuring() {
+    fromId = null
+    toId = null
   }
 
   function closeJourney() {
@@ -345,8 +449,10 @@
     const back = journey
       ? { screen: { ...here, journey: journey.id, stop: at }, label: journey.title }
       : selectedPlace
-        ? { screen: { ...here, place: selectedPlace.id }, label: selectedPlace.name }
-        : null
+        ? { screen: { ...here, place: selectedPlace.id, lands: landMap?.id, stage: stageAt }, label: selectedPlace.name }
+        : landMap
+          ? { screen: { ...here, lands: landMap.id, stage: stageAt }, label: landMap.title }
+          : null
     reader.jumpTo(b, c, verse, back == null)
     nav.home()
     nav.back = back
@@ -382,6 +488,7 @@
         requestAnimationFrame(() => {
           const p = selectedId ? a.placeById.get(selectedId) : null
           if (p) flyToPlace(p)
+          else if (landsId) return
           else if (topicIds?.length || chapterKey > 0 || period >= 0) frame()
         }),
       )
@@ -399,6 +506,19 @@
     untrack(() => frameJourney(j, curAt))
   })
 
+  // The lands' view, once its panel has been measured and whenever the stage changes.
+  let framedStage = ''
+  $effect(() => {
+    const key = landStage ? `${landsId} ${stageAt}` : ''
+    const ready = camera !== null && panelHeight > 0
+    if (!key) framedStage = ''
+    if (!key || !ready || key === framedStage) return
+    framedStage = key
+    untrack(() => {
+      if (!sheetOpen) tick().then(frameLands)
+    })
+  })
+
   // --- Canvas painting ---
   function drawNow() {
     if (!canvasEl || !camera || !paths || !geo || !colors || width <= 0 || height <= 0) return
@@ -411,6 +531,8 @@
       canvasEl.width = targetW
       canvasEl.height = targetH
     }
+    const kmPx = camera.scale / kmAcross(camera.y)
+    const bar = scaleBar(kmPx, Math.min(110, width * 0.28), units)
     const marked = journey ? (journey.named[at]?.place ?? null) : selectedPlace
     renderMap({
       ctx,
@@ -426,12 +548,16 @@
       orderedPlaces,
       projected,
       selected: marked,
-      focused: (chapterKey > 0 || (topicIds?.length ?? 0) > 0) && !journey,
+      focused: (chapterKey > 0 || (topicIds?.length ?? 0) > 0) && !journey && !landMap && !fromPlace,
       topInset,
-      bottomInset: sheetOpen && !journey ? height * 0.62 : 0,
+      bottomInset: sheetOpen && !journey ? height * 0.62 : panelHeight,
       eventPlaces,
       alternatives,
       route,
+      lands: landStage?.lands ?? [],
+      chosenLand: land,
+      span: fromPlace?.located && toPlace?.located && apart ? { from: fromPlace, to: toPlace, label: distanceLabel(apart.km, units) } : null,
+      scale: { ...bar, x: 16, y: height - Math.max(panelHeight, safeBottom + 6) - 6 },
       measureCache,
       drawn,
     })
@@ -461,6 +587,12 @@
     void height
     void topInset
     void sheetOpen
+    void landStage
+    void land
+    void fromPlace
+    void apart
+    void panelHeight
+    void safeBottom
     scheduleDraw()
   })
 
@@ -651,7 +783,8 @@
   }
 
   function handleTap(x: number, y: number) {
-    const slop = 12
+    // With lands to tap between the towns, a town has to be hit more nearly.
+    const slop = landMap && !fromPlace && !journey ? 5 : 12
     let hit: HitTarget | null = null
     for (let i = drawn.length - 1; i >= 0; i--) {
       const r = drawn[i].rect
@@ -669,8 +802,15 @@
         const next = visits.find((idx) => idx > at) ?? visits[0]
         if (next !== undefined) step = next
       }
+    } else if (fromPlace) {
+      if (hit) measureTo(hit.place)
     } else if (hit) {
       selectPlace(hit.place)
+    } else if (landStage && !sheetOpen && camera) {
+      const mapX = (x - width / 2) / camera.scale + camera.x
+      const mapY = (y - height / 2) / camera.scale + camera.y
+      const under = landStage.lands.findLastIndex((l) => inArea(l.area, mapX, mapY))
+      landAt = under === landAt ? -1 : under
     } else {
       selectedId = null
       sheetOpen = false
@@ -696,6 +836,9 @@
     let alive = true
     colors = readMapColors(settings.dark)
 
+    loadLands().then((m) => {
+      if (alive) landMaps = m
+    })
     Promise.all([loadAtlas(), loadGeo()])
       .then(([a, g]) => {
         if (!alive) return
@@ -838,6 +981,9 @@
   $effect(() => {
     const j = journey
     const idx = at
+    // A land's verses open one at a time, when tapped.
+    void landStage
+    void landAt
     stopRef = j && idx >= 0 ? (j.named[idx]?.refs[0] ?? null) : null
   })
 
@@ -901,6 +1047,17 @@
     ]
   })
 
+  const LAND_KINDS = { tribes: Users, kingdom: Crown, empire: Landmark }
+
+  /** "1020–700 BC", "5 maps": what a map of lands covers. */
+  function landSpan(m: LandMap): string {
+    const dates = m.stages.map((s) => s.date.replace(/^About /, '')).filter(Boolean)
+    if (dates.length < 2) return m.text
+    const [a, b] = [dates[0], dates[dates.length - 1]]
+    const both = a.replace(/ BC$/, '')
+    return `${a.endsWith(' BC') && b.endsWith(' BC') ? `${both}–${b}` : `${a} – ${b}`} · ${m.stages.length} maps`
+  }
+
   function refLabel(ref: number): string {
     const { book: b, chapter: c, verse: vs } = unpackRef(ref)
     return reference(b, c, vs, vs)
@@ -933,12 +1090,34 @@
     if (e.key !== 'Escape') return
     if (query !== null) closeSearch()
     else if (journeyListOpen) journeySheet?.dismiss()
+    else if (landListOpen) landSheet?.dismiss()
     else if (sheetOpen) placeSheet?.dismiss()
     else if (journey) closeJourney()
+    else if (fromPlace) stopMeasuring()
+    else if (landAt >= 0) landAt = -1
+    else if (landMap) closeLands()
   }
 </script>
 
 <svelte:window onkeydown={onKeydown} />
+
+{#snippet refPreview()}
+  {#if stopRef !== null}
+    {@const { book: sb, chapter: sc, verse: sv } = unpackRef(stopRef)}
+    <div class="journey-verse">
+      {#if stopText}
+        <!-- Three lines at first; tapping shows the whole verse (and tapping again folds it). -->
+        <div class="verse-col">
+          <button class="verse-tap" aria-expanded={stopOpen} onclick={() => (stopOpen = !stopOpen)}><span class="verse-preview reading" class:open={stopOpen} bind:this={stopEl}>{stopText}</span></button>
+          {#if stopCut || stopOpen}<button class="more-btn pressable" onclick={() => (stopOpen = !stopOpen)}>{stopOpen ? 'Show less' : 'Show all'}</button>{/if}
+        </div>
+      {:else}
+        <p class="verse-preview muted">Open {refLabel(stopRef)} in the reader</p>
+      {/if}
+      <button class="read-btn pressable" onclick={() => openVerse(sb, sc, sv)}>Read</button>
+    </div>
+  {/if}
+{/snippet}
 
 <div class="atlas">
   <div class="stage" bind:this={stageEl}>
@@ -976,6 +1155,11 @@
             {#if atlas?.journeys.length}
               <button class="icon-btn pressable" aria-label="Journeys" onclick={openJourneyList}>
                 <Route size={20} strokeWidth={2.1} />
+              </button>
+            {/if}
+            {#if landMaps.length}
+              <button class="icon-btn pressable" aria-label="Tribes, kingdoms and empires" onclick={() => (landListOpen = true)}>
+                <Layers size={20} strokeWidth={2.1} />
               </button>
             {/if}
             {#if reader.hasMaps}
@@ -1016,7 +1200,15 @@
 
     {#if query !== null}
       <div class="results-card scroll" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
-        {#if searchResults.length === 0}
+        {#each landResults as r (`${r.map.id} ${r.stage} ${r.land}`)}
+          {@const l = r.land >= 0 ? r.map.stages[r.stage].lands[r.land] : null}
+          <button class="result-row row-press" onclick={() => openLands(r.map, r.stage, r.land)}>
+            <span class="result-name">{l?.name ?? r.map.title}</span>
+            <span class="result-sub">{l ? `Borders · ${r.map.title}` : landSpan(r.map)}</span>
+          </button>
+        {/each}
+        {#if searchResults.length === 0 && landResults.length > 0}<span hidden></span>
+        {:else if searchResults.length === 0}
           <div class="empty-search">
             {query.trim() === '' ? 'No places here.' : `No places called “${query.trim()}”.`}
           </div>
@@ -1028,6 +1220,11 @@
               onclick={() => {
                 const wasJourney = journey !== null
                 query = null
+                if (fromPlace) {
+                  measureTo(p)
+                  return
+                }
+                if (landMap && !shown.includes(p)) landsId = null
                 if (journeyId !== null) {
                   journeyId = null
                   step = -1
@@ -1051,6 +1248,20 @@
       <div class="chips-bar" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
         <button class="chip active" onclick={closeJourney} aria-label="Close {journey.title}">
           <span>{journey.title}</span>
+          <X size={15} strokeWidth={2.4} />
+        </button>
+      </div>
+    {:else if fromPlace}
+      <div class="chips-bar" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
+        <button class="chip active" onclick={stopMeasuring} aria-label="Stop measuring">
+          <span>From {fromPlace.name}</span>
+          <X size={15} strokeWidth={2.4} />
+        </button>
+      </div>
+    {:else if landMap}
+      <div class="chips-bar" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
+        <button class="chip active" onclick={closeLands} aria-label="Close {landMap.title}">
+          <span>{landMap.title}</span>
           <X size={15} strokeWidth={2.4} />
         </button>
       </div>
@@ -1093,6 +1304,12 @@
             <span>{j.title}</span>
           </button>
         {/each}
+        {#each chapterLands as l (l.map.id)}
+          <button class="chip journey-chip" onclick={() => openLands(l.map, l.stage)}>
+            <Layers size={15} strokeWidth={2.1} />
+            <span>{l.map.title}</span>
+          </button>
+        {/each}
         <button
           class="chip"
           class:active={!topicIds?.length && chapterKey === 0 && period < 0}
@@ -1118,6 +1335,14 @@
           >
             {pd.title}
           </button>
+          {#if period === i && !topicIds?.length && chapterKey === 0}
+            {#each eraLands as m (m.id)}
+              <button class="chip journey-chip" onclick={() => openLands(m)}>
+                <Layers size={15} strokeWidth={2.1} />
+                <span>{m.title}</span>
+              </button>
+            {/each}
+          {/if}
         {/each}
       </div>
     {/if}
@@ -1133,7 +1358,7 @@
           <div class="journey-titles">
             <h2>{journey.title}</h2>
             <p class="journey-meta">
-              {[journey.who || null, atlas.periods[journey.period]?.title ?? null, journey.uncertain ? 'Route uncertain' : null]
+              {[journey.who || null, atlas.periods[journey.period]?.title ?? null, geo && at < 0 ? journeyLabel(legs(geo, journey), units) : null, journey.uncertain ? 'Route uncertain' : null]
                 .filter(Boolean)
                 .join(' · ')}
             </p>
@@ -1148,6 +1373,10 @@
             <p class="journey-summary">{journey.summary}</p>
           {:else if activeStop}
             <div class="stop-name">{activeStop.place.name}</div>
+            {#if at > 0 && geo}
+              {@const leg = legLabel(legs(geo, journey)[at - 1], journey.named[at - 1].place.name, units)}
+              {#if leg}<p class="leg">{leg}</p>{/if}
+            {/if}
             {#if activeStop.refs.length > 0}
               <div class="ref-pills">
                 {#each activeStop.refs as r (r)}
@@ -1162,21 +1391,7 @@
                 {/each}
               </div>
             {/if}
-            {#if stopRef !== null}
-              {@const { book: sb, chapter: sc, verse: sv } = unpackRef(stopRef)}
-              <div class="journey-verse">
-                {#if stopText}
-                  <!-- Three lines at first; tapping shows the whole verse (and tapping again folds it). -->
-                  <div class="verse-col">
-                    <button class="verse-tap" aria-expanded={stopOpen} onclick={() => (stopOpen = !stopOpen)}><span class="verse-preview reading" class:open={stopOpen} bind:this={stopEl}>{stopText}</span></button>
-                    {#if stopCut || stopOpen}<button class="more-btn pressable" onclick={() => (stopOpen = !stopOpen)}>{stopOpen ? 'Show less' : 'Show all'}</button>{/if}
-                  </div>
-                {:else}
-                  <p class="verse-preview muted">Open {refLabel(stopRef)} in the reader</p>
-                {/if}
-                <button class="read-btn pressable" onclick={() => openVerse(sb, sc, sv)}>Read</button>
-              </div>
-            {/if}
+            {@render refPreview()}
           {/if}
         </div>
 
@@ -1210,7 +1425,75 @@
         </div>
       </div>
     </div>
+  {:else if fromPlace && query === null}
+    <div class="journey-wrap" role="presentation" bind:clientHeight={panelHeight} onpointerdown={(e) => e.stopPropagation()}>
+      <div class="journey-card">
+        <div class="journey-head">
+          <div class="journey-titles">
+            <h2>{toPlace ? `${fromPlace.name} to ${toPlace.name}` : `From ${fromPlace.name}`}</h2>
+            {#if apart}
+              {@const text = apartLabel(apart, units)}
+              <p class="apart">{text.line}</p>
+              <p class="journey-meta">{text.note}</p>
+            {:else}
+              <p class="journey-meta">Tap a place on the map, or search for one.</p>
+            {/if}
+          </div>
+          <button class="close-btn pressable" aria-label="Stop measuring" onclick={stopMeasuring}>
+            <X size={18} strokeWidth={2.4} />
+          </button>
+        </div>
+        <button class="read-btn pressable wide" onclick={openSearch}>{toPlace ? 'Another place' : 'Search'}</button>
+      </div>
+    </div>
+  {:else if landMap && landStage && query === null}
+    {@const refs = land ? land.refs : landStage.refs}
+    <div class="journey-wrap" role="presentation" bind:clientHeight={panelHeight} onpointerdown={(e) => e.stopPropagation()}>
+      <div class="journey-card">
+        <div class="journey-head">
+          <div class="journey-titles">
+            {#if land}
+              <h2 style:color={colors ? landColor(land, colors) : undefined}>{land.name}</h2>
+              <p class="journey-meta">{landMap.kind === 'tribes' ? landMap.title : [landStage.date, landStage.name].filter(Boolean).join(' · ')}</p>
+            {:else}
+              <h2>{landStage.name}</h2>
+              <p class="journey-meta">{[landStage.date, 'Borders approximate'].filter(Boolean).join(' · ')}</p>
+            {/if}
+          </div>
+          <button class="close-btn pressable" aria-label={land ? `Close ${land.name}` : `Close ${landMap.title}`} onclick={() => (land ? (landAt = -1) : closeLands())}>
+            <X size={18} strokeWidth={2.4} />
+          </button>
+        </div>
+        <div class="land-body">
+          {#if !land || land.about}<p class="journey-summary">{land ? land.about : landStage.text}</p>{/if}
+          {#if refs.length > 0}
+            <div class="ref-pills">
+              {#each refs as r (r)}
+                <button class="ref-pill" class:on={r === stopRef} onclick={() => (stopRef = r === stopRef ? null : r)}>{refLabel(r)}</button>
+              {/each}
+            </div>
+          {/if}
+          {@render refPreview()}
+          {#if land?.person}
+            <button class="text-action pressable" onclick={() => nav.push({ kind: 'family', person: land!.person! })}>{land.name}’s family tree</button>
+          {/if}
+        </div>
+        {#if landMap.stages.length > 1}
+          {@const n = landMap.stages.length}
+          <div class="stepper">
+            <button class="step-btn secondary-btn pressable" disabled={stageAt <= 0} aria-label="Earlier" onclick={() => toStage(stageAt - 1)}>
+              <ArrowLeft size={19} strokeWidth={2.2} />
+            </button>
+            <span class="step-label">{stageAt + 1} of {n}</span>
+            <button class="step-btn pressable {stageAt < n - 1 ? 'primary-btn' : 'secondary-btn'}" disabled={stageAt >= n - 1} aria-label="Later" onclick={() => toStage(stageAt + 1)}>
+              <ArrowRight size={19} strokeWidth={2.2} />
+            </button>
+          </div>
+        {/if}
+      </div>
+    </div>
   {/if}
+  <div class="safe-probe" bind:clientHeight={safeBottom}></div>
 </div>
 
 <!-- Place details sheet (undimmed so the selected pin stays bright above it) -->
@@ -1239,6 +1522,10 @@
           </button>
         {/if}
       </div>
+
+      {#if selectedPlace.located}
+        <button class="measure pressable" onclick={() => measureFrom(selectedPlace)}><Ruler size={17} strokeWidth={2.1} />Measure from here</button>
+      {/if}
 
       {#if placeEras.length > 1}
         <div class="era-wrap">
@@ -1420,6 +1707,33 @@
   </Sheet>
 {/if}
 
+<!-- Tribes, kingdoms and empires -->
+{#if landListOpen}
+  <Sheet bind:this={landSheet} onclose={() => (landListOpen = false)} maxHeight="84vh">
+    {#snippet header()}
+      <div class="sheet-head">
+        <h2>Tribes, kingdoms, empires</h2>
+        <button class="close-btn pressable" aria-label="Close" onclick={() => landSheet?.dismiss()}>
+          <X size={17} strokeWidth={2.5} />
+        </button>
+      </div>
+      <p class="sheet-sub">Who held which land, and when. Borders are approximate.</p>
+    {/snippet}
+    <div class="journeys-body">
+      {#each [['Israel', landMaps.filter((m) => m.kind !== 'empire')], ['Empires', landMaps.filter((m) => m.kind === 'empire')]] as const as [name, list] (name)}
+        <Group header={name}>
+          {#each list as m (m.id)}
+            {@const Icon = LAND_KINDS[m.kind]}
+            <Row title={m.title} subtitle={landSpan(m)} chevron onclick={() => openLands(m)}>
+              {#snippet leading()}<Icon size={20} strokeWidth={2} />{/snippet}
+            </Row>
+          {/each}
+        </Group>
+      {/each}
+    </div>
+  </Sheet>
+{/if}
+
 <style>
   .atlas {
     position: absolute;
@@ -1452,6 +1766,23 @@
     font: var(--t-subhead);
     color: var(--label-2);
     pointer-events: none;
+  }
+
+  .safe-probe { position: absolute; bottom: 0; left: 0; width: 0; height: var(--safe-bottom); visibility: hidden; }
+  .leg, .apart { margin: -2px 0 2px; font: var(--t-footnote); color: var(--label-2); }
+  .apart { margin: 4px 0 0; font: var(--t-body); color: var(--label); }
+  .land-body { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+  .wide { width: 100%; }
+  .measure {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: var(--fill-3);
+    color: var(--tint);
+    font: 600 15px/20px var(--font-ui);
   }
 
   /* Top chrome */

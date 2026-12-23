@@ -28,6 +28,7 @@
     ['Section headings', 'headings'],
     ['Footnote markers', 'footnoteMarkers'],
     ['Place names linked to the map', 'placeLinks'],
+    ['People’s names linked to their family', 'personLinks'],
     ['Your notes and topics', 'marginNotes'],
     ['Links in your notes', 'noteLinks'],
     ['Book introduction link', 'introLink'],

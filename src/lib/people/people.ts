@@ -2,6 +2,8 @@
 // plain tree holds what the passages say. Where they can be read more than one way, a question holds the main answers,
 // and choosing one changes the links between people.
 
+import { findNames } from '../atlas/atlas'
+
 /** How a child is linked to a parent. */
 export const BIRTH = 0
 /** A forefather, with names left out between them. */
@@ -23,6 +25,17 @@ export interface Person {
   about: string
   /** Packed verses: book × 1,000,000 + chapter × 1,000 + verse. */
   refs: number[]
+  /** The names to look for in the text of those verses. */
+  match: string[]
+  /** One of them that's only theirs in some verses: a tribe's name, which is mostly the tribe. */
+  only: [string, Set<number>] | null
+}
+
+/** Someone named in a verse's text, from `start` up to `end`. */
+export interface PersonMention {
+  start: number
+  end: number
+  person: Person
 }
 
 export interface Link {
@@ -71,6 +84,8 @@ interface RawPerson {
   t?: string
   d?: string
   a?: string[]
+  m?: string[]
+  l?: [string, number[]]
   p?: (number | [number, number])[]
   w?: number[]
   c?: number[]
@@ -96,6 +111,7 @@ export class People {
   private readonly children: number[][]
   private readonly partners: number[][]
   private readonly same: [number, number][]
+  private byVerse: Map<number, Person[]> | null = null
 
   constructor(raw: RawPeople) {
     this.eras = raw.eras
@@ -103,6 +119,7 @@ export class People {
     this.same = raw.same
     this.list = raw.people.map((p, id) => ({
       id, key: p.k, name: p.n, also: p.a ?? [], sex: p.s ?? 'M', era: p.e ?? -1, tribe: p.t ?? '', about: p.d ?? '', refs: p.r,
+      match: p.m ?? [p.n, ...(p.a ?? [])], only: p.l ? [p.l[0], new Set(p.l[1])] : null,
     }))
     for (const p of this.list) this.byKey.set(p.key, p)
     this.parents = raw.people.map((p) => (p.p ?? []).map((x) => (typeof x === 'number' ? { id: x, kind: BIRTH } : { id: x[0], kind: x[1] })))
@@ -168,6 +185,35 @@ export class People {
       if (n) count.set(p, n)
     }
     return [...count.keys()].sort((x, y) => count.get(y)! - count.get(x)! || y.refs.length - x.refs.length)
+  }
+
+  /**
+   * Who is named where in `text`, one of the verses TIPNR lists for them, in any translation. A name two people in the
+   * verse share isn't linked to either, and none are found in the `taken` stretches (the places named).
+   */
+  mentions(book: number, chapter: number, verse: number, text: string, taken: readonly { start: number; end: number }[] = []): PersonMention[] {
+    if (!this.byVerse) {
+      this.byVerse = new Map()
+      for (const p of this.list) {
+        if (p.sex === 'G') continue
+        for (const r of new Set(p.refs)) {
+          const at = this.byVerse.get(r)
+          if (at) at.push(p)
+          else this.byVerse.set(r, [p])
+        }
+      }
+    }
+    const ref = book * 1_000_000 + chapter * 1000 + verse
+    const names = new Map<string, Person | null>()
+    for (const p of this.byVerse.get(ref) ?? []) {
+      for (const n of p.match) {
+        if (n.length < 2 || (p.only?.[0] === n && !p.only[1].has(ref))) continue
+        names.set(n, names.has(n) && names.get(n) !== p ? null : p)
+      }
+    }
+    if (!names.size) return []
+    const longest = [...names].map(([name, of]) => ({ name, of })).sort((a, b) => b.name.length - a.name.length || (a.name < b.name ? -1 : 1))
+    return findNames(text, longest, taken).flatMap(({ start, end, of }) => (of ? [{ start, end, person: of }] : []))
   }
 
   search(query: string): Person[] {

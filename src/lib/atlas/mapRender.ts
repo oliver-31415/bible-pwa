@@ -5,6 +5,7 @@
  */
 
 import { atlasAssetUrl, type Area, type AtlasGeo, type GeoLayer, type Journey, type Place } from './atlas'
+import type { Land } from './lands'
 
 export const UNITS = 4096
 export const WEST = -10
@@ -31,6 +32,12 @@ export function u(lon: number): number {
 
 export function v(lat: number): number {
   return (my(lat) - OY) * UNITS
+}
+
+/** How many kilometres one map unit is, across the map at height `y` in it: fewer the further north. */
+export function kmAcross(y: number): number {
+  const lat = Math.atan(Math.sinh(2 * Math.PI * (0.5 - OY - y / UNITS)))
+  return (360 / UNITS) * 111.32 * Math.cos(lat)
 }
 
 export const MAP_LEFT = u(WEST)
@@ -68,6 +75,8 @@ export interface MapColors {
   readonly quiet: string
   readonly halo: string
   readonly shade: number
+  /** Six colours for the lands of a map, no two neighbours alike. */
+  readonly tones: readonly string[]
   readonly uiFont: string
   readonly readingFont: string
 }
@@ -128,9 +137,17 @@ export function readMapColors(dark: boolean): MapColors {
     quiet,
     halo: land,
     shade: dark ? 0.72 : 0.48,
+    tones: landTones(dark),
     uiFont,
     readingFont,
   }
+}
+
+/** The colours of a map's lands: strong enough to name them in, light or dark. */
+export function landTones(dark: boolean): readonly string[] {
+  return dark
+    ? ['#b9a0ee', '#7db8ec', '#86c98d', '#e3b75c', '#ee8fa4', '#63c7c2']
+    : ['#7a55b5', '#2a76b5', '#3a8542', '#a8700a', '#bb4560', '#1a837e']
 }
 
 export interface LayerPaths {
@@ -477,8 +494,22 @@ export interface RenderInput {
   eventPlaces: ReadonlySet<string>
   alternatives: boolean
   route: JourneyRoute | null
+  /** The lands of a chosen map, under the places. */
+  lands?: readonly Land[]
+  chosenLand?: Land | null
+  /** Two places a distance is measured between; `label` goes on the line. */
+  span?: { from: Place; to: Place; label: string } | null
+  scale?: ScaleBar | null
   measureCache: Map<string, { w: number; h: number }>
   drawn: HitTarget[]
+}
+
+export interface ScaleBar {
+  readonly px: number
+  readonly label: string
+  /** Its left end, and the line it stands on. */
+  readonly x: number
+  readonly y: number
 }
 
 export function renderMap(input: RenderInput): void {
@@ -502,6 +533,10 @@ export function renderMap(input: RenderInput): void {
     eventPlaces,
     alternatives,
     route,
+    lands = [],
+    chosenLand = null,
+    span = null,
+    scale = null,
     measureCache,
     drawn,
   } = input
@@ -514,12 +549,16 @@ export function renderMap(input: RenderInput): void {
 
   drawBase(ctx, width, height, c, paths, colors, relief, reliefLevant)
 
+  for (const l of lands) if (l !== chosenLand) drawLand(ctx, width, height, c, l, false, colors)
+  if (chosenLand) drawLand(ctx, width, height, c, chosenLand, true, colors)
+
   // The chosen region, sea or river itself, under every name.
   const area = !route && selected && showsArea(selected, c) ? selected.area! : null
   if (area) drawArea(ctx, width, height, c, area, colors)
 
   drawn.length = 0
   if (route) drawJourney(ctx, width, height, c, route, colors, drawn)
+  if (span) drawSpan(ctx, width, height, c, span, colors)
 
   drawLabels(
     ctx,
@@ -540,7 +579,112 @@ export function renderMap(input: RenderInput): void {
     focused,
     topInset,
     bottomInset,
+    lands,
+    chosenLand,
+    span,
+    scale,
   )
+  if (scale) drawScale(ctx, scale, colors)
+}
+
+/** The colour of a land: its tone, or a quiet grey for a neighbour. */
+export function landColor(l: Land, colors: MapColors): string {
+  return l.tone < 0 ? mixColor(colors.halo, colors.label, 0.5) : colors.tones[l.tone % colors.tones.length]
+}
+
+function drawLand(ctx: CanvasRenderingContext2D, width: number, height: number, c: Camera, l: Land, chosen: boolean, colors: MapColors) {
+  const path = areaPath(l.area)
+  const color = landColor(l, colors)
+  const px = 1 / c.scale
+  ctx.save()
+  ctx.translate(width / 2 - c.x * c.scale, height / 2 - c.y * c.scale)
+  ctx.scale(c.scale, c.scale)
+  ctx.lineJoin = 'round'
+  ctx.fillStyle = withAlpha(color, chosen ? 0.42 : l.tone < 0 ? 0.12 : l.faint ? 0.13 : 0.24)
+  ctx.fill(path, 'evenodd')
+  if (chosen) {
+    ctx.strokeStyle = withAlpha(colors.halo, 0.7)
+    ctx.lineWidth = 4.5 * px
+    ctx.stroke(path)
+  }
+  ctx.strokeStyle = withAlpha(color, chosen ? 1 : l.tone < 0 || l.faint ? 0.45 : 0.75)
+  ctx.lineWidth = (chosen ? 2.2 : 1.2) * px
+  ctx.stroke(path)
+  ctx.restore()
+}
+
+/** The line a distance is measured along, with its length on it. */
+function drawSpan(ctx: CanvasRenderingContext2D, width: number, height: number, c: Camera, s: NonNullable<RenderInput['span']>, colors: MapColors) {
+  const a = { x: toScreenX(c, width, u(s.from.lon!)), y: toScreenY(c, height, v(s.from.lat!)) }
+  const b = { x: toScreenX(c, width, u(s.to.lon!)), y: toScreenY(c, height, v(s.to.lat!)) }
+  ctx.save()
+  ctx.lineCap = 'round'
+  const line = (color: string, w: number, dash: number[]) => {
+    ctx.beginPath()
+    ctx.moveTo(a.x, a.y)
+    ctx.lineTo(b.x, b.y)
+    ctx.setLineDash(dash)
+    ctx.strokeStyle = color
+    ctx.lineWidth = w
+    ctx.stroke()
+  }
+  line(withAlpha(colors.halo, 0.85), 6, [])
+  line(colors.marker, 2.5, [7, 6])
+  ctx.setLineDash([])
+  for (const p of [a, b]) {
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 6.5, 0, Math.PI * 2)
+    ctx.fillStyle = colors.halo
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, 5, 0, Math.PI * 2)
+    ctx.fillStyle = colors.marker
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+/** Where the length goes on the line, when the line is long enough on screen to hold it. */
+function spanLabelRect(ctx: CanvasRenderingContext2D, width: number, height: number, c: Camera, s: NonNullable<RenderInput['span']>, colors: MapColors): Rect | null {
+  const ax = toScreenX(c, width, u(s.from.lon!))
+  const ay = toScreenY(c, height, v(s.from.lat!))
+  const bx = toScreenX(c, width, u(s.to.lon!))
+  const by = toScreenY(c, height, v(s.to.lat!))
+  ctx.font = `600 13px ${colors.uiFont}`
+  const w = ctx.measureText(s.label).width + 18
+  if (Math.hypot(bx - ax, by - ay) < Math.max(70, Math.abs(bx - ax) > Math.abs(by - ay) ? w + 30 : 56)) return null
+  const x = (ax + bx) / 2
+  const y = (ay + by) / 2
+  return { left: x - w / 2, top: y - 13, right: x + w / 2, bottom: y + 13 }
+}
+
+function drawScale(ctx: CanvasRenderingContext2D, s: ScaleBar, colors: MapColors) {
+  ctx.save()
+  const line = (color: string, w: number) => {
+    ctx.beginPath()
+    ctx.moveTo(s.x, s.y - 5)
+    ctx.lineTo(s.x, s.y)
+    ctx.lineTo(s.x + s.px, s.y)
+    ctx.lineTo(s.x + s.px, s.y - 5)
+    ctx.strokeStyle = color
+    ctx.lineWidth = w
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+  }
+  line(withAlpha(colors.halo, 0.85), 4)
+  line(colors.quiet, 1.5)
+  if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px'
+  ctx.font = `500 11px ${colors.uiFont}`
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.strokeStyle = colors.halo
+  ctx.lineWidth = 3
+  ctx.lineJoin = 'round'
+  ctx.strokeText(s.label, s.x + 5, s.y - 6)
+  ctx.fillStyle = colors.quiet
+  ctx.fillText(s.label, s.x + 5, s.y - 6)
+  ctx.restore()
 }
 
 function toScreenX(c: Camera, width: number, x: number): number {
@@ -827,7 +971,7 @@ function drawJourney(
   }
 }
 
-type StyleKey = 'chosen' | 'town' | 'major' | 'region' | 'sea' | 'number'
+type StyleKey = 'chosen' | 'land' | 'landSmall' | 'town' | 'major' | 'region' | 'sea' | 'number'
 
 function applyTextStyle(ctx: CanvasRenderingContext2D, key: StyleKey, colors: MapColors): { h: number; halo: boolean; color: string } {
   const supportsSpacing = 'letterSpacing' in ctx
@@ -848,6 +992,14 @@ function applyTextStyle(ctx: CanvasRenderingContext2D, key: StyleKey, colors: Ma
       ctx.font = `italic 600 17px ${colors.readingFont}`
       setSpacing('0.5px')
       return { h: 22, halo: true, color: colors.marker }
+    case 'land':
+      ctx.font = `italic 600 15px ${colors.readingFont}`
+      setSpacing('0.4px')
+      return { h: 19, halo: true, color: colors.marker }
+    case 'landSmall':
+      ctx.font = `italic 600 13px ${colors.readingFont}`
+      setSpacing('0px')
+      return { h: 15, halo: true, color: colors.marker }
     case 'region':
       ctx.font = `italic 400 13px ${colors.readingFont}`
       setSpacing('1px')
@@ -883,9 +1035,14 @@ function drawLabels(
   focused: boolean,
   topInset: number,
   bottomInset: number,
+  lands: readonly Land[],
+  chosenLand: Land | null,
+  span: RenderInput['span'],
+  scale: ScaleBar | null,
 ) {
   // The header and chips are translucent: a name drawn under them is hard to read, so that band counts as taken.
   const taken: Rect[] = topInset > 0 ? [{ left: -1e5, top: -1e5, right: 1e5, bottom: topInset }] : []
+  if (scale) taken.push({ left: scale.x - 4, top: scale.y - 20, right: scale.x + scale.px + 4, bottom: scale.y + 4 })
   /** Just the names drawn, without their marks, so a neighbour's mark may touch a mark but never cover a name. */
   const names: Rect[] = []
   const dot = 3.5
@@ -905,7 +1062,7 @@ function drawLabels(
     return m
   }
 
-  const drawText = (text: string, key: StyleKey, x: number, yCenter: number) => {
+  const drawText = (text: string, key: StyleKey, x: number, yCenter: number, color?: string) => {
     const info = applyTextStyle(ctx, key, colors)
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
@@ -915,7 +1072,7 @@ function drawLabels(
       ctx.lineJoin = 'round'
       ctx.strokeText(text, x, yCenter)
     }
-    ctx.fillStyle = info.color
+    ctx.fillStyle = color ?? info.color
     ctx.fillText(text, x, yCenter)
   }
 
@@ -993,6 +1150,53 @@ function drawLabels(
     })
   }
 
+  if (span) {
+    const r = spanLabelRect(ctx, width, height, c, span, colors)
+    if (r) {
+      ctx.beginPath()
+      ctx.roundRect(r.left, r.top, r.right - r.left, r.bottom - r.top, 13)
+      ctx.fillStyle = colors.halo
+      ctx.fill()
+      ctx.strokeStyle = colors.marker
+      ctx.lineWidth = 1.5
+      ctx.stroke()
+      ctx.font = `600 13px ${colors.uiFont}`
+      if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px'
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'middle'
+      ctx.fillStyle = colors.marker
+      ctx.fillText(span.label, r.left + 9, (r.top + r.bottom) / 2 + 0.5)
+      taken.push(r)
+      names.push(r)
+    }
+  }
+
+  // Each land's name in the middle of it, the chosen one's first; a land too small for its name goes without.
+  const named = [...lands].sort((a, b) => Number(b === chosenLand) - Number(a === chosenLand) || Number(b.tone >= 0) - Number(a.tone >= 0))
+  for (const l of named) {
+    const [w, s, e, n] = l.area.bounds
+    const across = (u(e) - u(w)) * c.scale
+    const roomy = across > measure(l.name, 'land').w * 1.35
+    const key: StyleKey = l === chosenLand ? 'chosen' : roomy ? 'land' : 'landSmall'
+    const m = measure(l.name, key)
+    if (l !== chosenLand && (across < m.w * 0.7 || (v(s) - v(n)) * c.scale < m.h)) continue
+    let ox = toScreenX(c, width, u(l.area.at[0]))
+    let oy = toScreenY(c, height, v(l.area.at[1]))
+    // Zoomed in past its middle, the name goes to the nearest spot in sight that's still in the land.
+    const x = Math.max(8 + m.w / 2, Math.min(width - 8 - m.w / 2, ox))
+    const y = Math.max(topInset + m.h, Math.min(height - bottomInset - m.h, oy))
+    if ((x !== ox || y !== oy) && inArea(l.area, (x - width / 2) / c.scale + c.x, (y - height / 2) / c.scale + c.y)) {
+      ox = x
+      oy = y
+    }
+    if (!onScreen(ox, oy)) continue
+    const spot = [0, -m.h / 2, m.h / 2, -m.h, m.h].map((dy): Rect => ({ left: ox - m.w / 2, top: oy + dy - m.h / 2, right: ox + m.w / 2, bottom: oy + dy + m.h / 2 })).find(fits)
+    if (!spot) continue
+    taken.push(spot)
+    names.push(spot)
+    drawText(l.name, key, spot.left, (spot.top + spot.bottom) / 2, landColor(l, colors))
+  }
+
   // Other proposed sites (numbered rings).
   const ring = 9
   if (selected && alternatives) {
@@ -1025,6 +1229,8 @@ function drawLabels(
 
   const drawAreas = () => {
     for (const l of geo.labels) {
+      // The lands shown have names of their own.
+      if (lands.length > 0 && l.kind !== 'sea') continue
       const ox = toScreenX(c, width, u(l.lon))
       const oy = toScreenY(c, height, v(l.lat))
       if (!onScreen(ox, oy)) continue

@@ -239,6 +239,12 @@
     if (selection.size) return tap(v)
     nav.push({ kind: 'atlas', place: id })
   }
+  /** Someone's name tapped: their place in their family. */
+  function personTapped(v: number, key: string) {
+    if (words) return void (words = null)
+    if (selection.size) return tap(v)
+    nav.push({ kind: 'family', person: key })
+  }
   // Narrow phones lose Copy from the verse toolbar when everything else is there; the share sheet still copies.
   let screenWidth = $state(window.innerWidth)
 
@@ -347,6 +353,7 @@
             ontap={tap}
             onwords={chooseWords}
             onplace={placeTapped}
+            onperson={personTapped}
             onblank={() => (words = null)}
             ondraftdone={() => (draft = null)}
             ontopicsfor={(s, e, passageId) => nav.open({ kind: 'annotate', book: current.book, chapter: current.chapter, start: s, end: e, passageId })}

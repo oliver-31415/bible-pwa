@@ -1,6 +1,6 @@
 <script lang="ts">
   // Family trees: search for anyone, the people of the chapter being read, ready-made family lines, and the places
-  // where the lines can be read more than one way.
+  // where the lines can be read more than one way. With `relate`, it chooses the two people to compare.
   import { onMount } from 'svelte'
   import Page from '../ui/Page.svelte'
   import Group from '../ui/Group.svelte'
@@ -11,7 +11,7 @@
   import { settings } from '../settings.svelte'
   import { loadPeople, type People, type Person } from '../people/people'
 
-  let { book, chapter }: { book?: number; chapter?: number } = $props()
+  let { book, chapter, relate }: { book?: number; chapter?: number; relate?: string } = $props()
 
   let people = $state.raw<People | null>(null)
   let failed = $state(false)
@@ -20,12 +20,21 @@
     loadPeople().then((p) => (people = p)).catch(() => (failed = true))
   })
 
-  const results = $derived(people && query.trim() ? people.search(query) : [])
+  const results = $derived(people && query.trim() ? people.search(query).filter((p) => p.key !== relate) : [])
   const here = $derived(people && book && chapter ? people.inVerses(book, chapter).slice(0, 12) : [])
+  const first = $derived(relate ? (people?.find(relate) ?? null) : null)
+  /** The best known, to start from before anything's typed. */
+  const known = $derived(people && relate !== undefined ? people.list.filter((p) => p.sex !== 'G' && p.key !== relate).sort((a, b) => b.refs.length - a.refs.length).slice(0, 24) : [])
+  const title = $derived(relate === undefined ? 'Family Trees' : first ? `${first.name} and…` : 'Two People')
+  function pick(p: Person) {
+    if (relate === undefined) nav.push({ kind: 'family', person: p.key })
+    else if (!first) nav.push({ kind: 'people', relate: p.key })
+    else nav.push({ kind: 'family', person: first.key, with: p.key })
+  }
   const about = (p: Person) => p.about || (p.tribe ? `Tribe of ${p.tribe}` : p.era >= 0 ? people!.eras[p.era] : '')
 </script>
 
-<Page title="Family Trees" grouped>
+<Page {title} grouped>
   {#snippet below()}
     <div class="field">
       <Search size={17} strokeWidth={2.2} />
@@ -41,12 +50,19 @@
       {#if results.length}
         <Group>
           {#each results as p (p.key)}
-            <Row title={p.name} subtitle={about(p)} chevron onclick={() => nav.push({ kind: 'family', person: p.key })} />
+            <Row title={p.name} subtitle={about(p)} chevron onclick={() => pick(p)} />
           {/each}
         </Group>
       {:else if people}
         <p class="none">No one called “{query.trim()}”.</p>
       {/if}
+    {:else if people && relate !== undefined}
+      <p class="hint">{first ? `Choose who to compare with ${first.name}.` : 'Choose the first person.'}</p>
+      <Group header="Often mentioned">
+        {#each known as p (p.key)}
+          <Row title={p.name} subtitle={about(p)} chevron onclick={() => pick(p)} />
+        {/each}
+      </Group>
     {:else if people}
       {#if here.length}
         <section class="here">
@@ -58,6 +74,9 @@
           </div>
         </section>
       {/if}
+      <Group>
+        <Row title="How are two people related?" subtitle="Choose any two, and see the line between them" chevron onclick={() => nav.push({ kind: 'people', relate: '' })} />
+      </Group>
       <Group header="Family lines">
         {#each people.charts as c (c.id)}
           <Row title={c.title} subtitle={c.text} chevron onclick={() => nav.push({ kind: 'family', chart: c.id })} />
@@ -83,6 +102,7 @@
   .clear { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--label-3); color: var(--bg); }
   .body { padding-top: 18px; }
   .none { font: var(--t-subhead); color: var(--label-2); text-align: center; margin: 32px 16px; }
+  .hint { font: var(--t-subhead); color: var(--label-2); margin: 0 32px 18px; }
   .here { margin: 0 16px 26px; }
   .here h2 { font: var(--t-footnote); text-transform: uppercase; color: var(--label-2); margin: 0 16px 8px; letter-spacing: 0.02em; }
   .here div { display: flex; flex-wrap: wrap; gap: 8px; }

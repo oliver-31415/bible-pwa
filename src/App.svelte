@@ -244,9 +244,9 @@
       {:else if screen.kind === 'topic'}<TopicScreen tagId={screen.tagId} />
       {:else if screen.kind === 'search'}<SearchScreen query={screen.query} />
       {:else if screen.kind === 'settings'}<SettingsScreen />
-      {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} places={screen.places} title={screen.title} journey={screen.journey} stop={screen.stop} era={screen.era} />
-      {:else if screen.kind === 'people'}<PeopleScreen book={screen.book} chapter={screen.chapter} />
-      {:else if screen.kind === 'family'}<FamilyScreen chart={screen.chart} person={screen.person} question={screen.question} />
+      {:else if screen.kind === 'atlas'}<AtlasScreen book={screen.book} chapter={screen.chapter} place={screen.place} places={screen.places} title={screen.title} journey={screen.journey} stop={screen.stop} era={screen.era} lands={screen.lands} stage={screen.stage} />
+      {:else if screen.kind === 'people'}<PeopleScreen book={screen.book} chapter={screen.chapter} relate={screen.relate} />
+      {:else if screen.kind === 'family'}<FamilyScreen chart={screen.chart} person={screen.person} question={screen.question} other={screen.with} />
       {/if}
     </div>
   {/each}

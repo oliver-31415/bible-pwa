@@ -198,3 +198,9 @@ A toggle chip, `Exact`, tinted when on. When on, the whole query is one exact ph
 - Menu › Family Trees: search, the people of the chapter being read, 15 ready-made lines, and 42 questions where the lines can be read more than one way. Study notes also offer the people a verse names.
 - The plain tree holds what the passages say. Choosing an answer redraws every tree (setting `readings`); tapping it again goes back. Dashed lines are links that aren't plainly by birth; dotted ones join two people who may be the same.
 - Data: people/people.json, from bible-app/tools/people; keep the two copies identical. The layout is written twice (lib/people/layout.ts and Android's ui/people/FamilyLayout.kt); change both together.
+
+## Lands, distances, relations and names (both apps)
+- Atlas › layers button: the twelve tribes, Israel and Judah, and five empires, each a map with one or more stages. Tapping a land chooses it. A chapter's maps and a chosen era's maps are offered among the chips, and lands come up in search. Data: atlas/lands.json, from bible-app/tools/atlas/lands.py; keep the two copies identical. Greece's map belongs to the era between the Testaments, which Android shows only with the Apocrypha.
+- Distances: "Measure from here" on a place, the length of a journey and of each leg, and a scale bar. Miles where the device's region uses them. lib/atlas/distance.ts and Android's data/Distance.kt say the same.
+- How two people are related: from Family Trees or anyone's sheet. lib/people/relate.ts and Android's data/Relate.kt, tested on the same pairs (relate.fixture.json).
+- People's names in the text are underlined like places and open their family tree. Setting: "People's names linked to their family", on by default. A name two people in the verse share isn't linked, nor a tribe or nation called by its founder's name.

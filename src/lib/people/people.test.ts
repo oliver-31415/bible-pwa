@@ -86,3 +86,25 @@ describe('people', () => {
     }
   })
 })
+
+describe('names in the text', () => {
+  const p = new People(JSON.parse(readFileSync('public/people/people.json', 'utf8')))
+  // The verses are real references; the text is made up.
+  const found = (b: number, c: number, v: number, text: string, taken: { start: number; end: number }[] = []) =>
+    p.mentions(b, c, v, text, taken).map((m) => [text.slice(m.start, m.end), m.person.key])
+
+  it('finds the people a verse is listed for', () => {
+    expect(found(1, 13, 5, 'And Lot went; Lot’s tents were many, and Abram stayed.')).toEqual([['Lot', 'Lot@Gen.11.27'], ['Lot', 'Lot@Gen.11.27'], ['Abram', 'Abraham@Gen.11.26']])
+    expect(found(19, 23, 4, 'Abram and Lot')).toEqual([])
+    expect(found(1, 13, 5, 'a lot of tents')).toEqual([])
+  })
+  it('leaves a tribe or nation alone', () => {
+    expect(found(7, 1, 2, 'Judah shall go')).toEqual([])
+    expect(found(1, 44, 14, 'Judah came')).toEqual([['Judah', 'Judah@Gen.29.35']])
+    expect(found(9, 7, 6, 'Israel at Mizpah').map((x) => x[0])).not.toContain('Israel')
+  })
+  it('leaves out names already taken by a place, or shared by two people', () => {
+    expect(found(1, 13, 5, 'Lot went', [{ start: 0, end: 3 }])).toEqual([])
+    expect(found(43, 14, 22, 'Judas asked him')).toEqual([])
+  })
+})

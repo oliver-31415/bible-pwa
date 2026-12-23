@@ -2,7 +2,9 @@ Bible Atlas Data & Map Assets — Third-Party Licenses and Attributions
 
 The bundled atlas assets under assets/atlas/ (atlas.json.gz, geo.json.gz,
 areas.json, relief.webp, and relief_levant.webp) are derived from the open datasets
-listed below. No copyrighted scripture text is included in any atlas asset.
+listed below. The borders in lands.json (the tribes, kingdoms and
+empires) were drawn for this app and are approximate; they use the coastlines
+below. No copyrighted scripture text is included in any atlas asset.
 
 
 -----------------------------------------------------------

@@ -55,6 +55,7 @@ export interface Settings {
   footnoteMarkers: boolean
   /** Place names in the text are underlined and open the atlas. */
   placeLinks: boolean
+  personLinks: boolean
   marginNotes: boolean
   noteLinks: boolean
   introLink: boolean
@@ -88,6 +89,7 @@ const DEFAULTS: Settings = {
   headings: true,
   footnoteMarkers: true,
   placeLinks: true,
+  personLinks: true,
   marginNotes: true,
   noteLinks: true,
   introLink: true,

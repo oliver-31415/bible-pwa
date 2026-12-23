@@ -10,10 +10,11 @@ export type Screen =
   | { kind: 'topic'; tagId: number }
   | { kind: 'search'; query?: string }
   | { kind: 'settings' }
-  | { kind: 'atlas'; book?: number; chapter?: number; place?: string; places?: string[]; title?: string; journey?: string; stop?: number; era?: number }
-  | { kind: 'people'; book?: number; chapter?: number }
-  /** A family tree: a ready-made chart, one person's, or a question's. */
-  | { kind: 'family'; chart?: string; person?: string; question?: string }
+  | { kind: 'atlas'; book?: number; chapter?: number; place?: string; places?: string[]; title?: string; journey?: string; stop?: number; era?: number; lands?: string; stage?: number }
+  /** Everyone; or, with `relate`, choosing who to compare: with nobody yet ('') or with that person. */
+  | { kind: 'people'; book?: number; chapter?: number; relate?: string }
+  /** A family tree: a ready-made chart, one person's, a question's, or the line between two people. */
+  | { kind: 'family'; chart?: string; person?: string; question?: string; with?: string }
 
 export interface OriginalUsesState {
   strongs: string[]

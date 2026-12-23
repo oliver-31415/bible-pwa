@@ -3,7 +3,7 @@
   // Where the passages can be read more than one way, a question lists the answers, and choosing one redraws the tree
   // above it. Dashed lines are the ones that aren't plainly by birth.
   import { onMount, untrack } from 'svelte'
-  import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleHelp, X } from '@lucide/svelte'
+  import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleHelp, Waypoints, X } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
   import Group from '../ui/Group.svelte'
   import Row from '../ui/Row.svelte'
@@ -12,9 +12,10 @@
   import { reader } from '../reader.svelte'
   import { settings } from '../settings.svelte'
   import { ANCESTOR, LAW, MAYBE, OUTSIDE, loadPeople, type Link, type People, type Person, type Question } from '../people/people'
+  import { relate } from '../people/relate'
   import { NODE_H, layoutTree, type TreeNode } from '../people/layout'
 
-  let { chart, person, question }: { chart?: string; person?: string; question?: string } = $props()
+  let { chart, person, question, other }: { chart?: string; person?: string; question?: string; other?: string } = $props()
 
   const depth = nav.stack.length - 1
   const backLabel = $derived(nav.backTitle(depth))
@@ -25,8 +26,8 @@
   let members = $state.raw<number[]>([])
   let selected = $state<number | null>(null)
   let asked = $state.raw<Question | null>(null)
-  /** The sheet that's up: someone's, a question's, or the list of questions here. */
-  let sheet = $state<'person' | 'question' | 'questions' | null>(null)
+  /** The sheet that's up: someone's, a question's, the list of questions here, or how two people are related. */
+  let sheet = $state<'person' | 'question' | 'questions' | 'tie' | null>(null)
   let sheetEl = $state<Sheet>()
 
   $effect(() => {
@@ -58,6 +59,14 @@
     return people.questions.filter((q) => q.people.filter((x) => here.has(x)).length >= Math.min(2, q.people.length))
   })
   const marked = $derived(new Set(questionsHere.flatMap((q) => q.people)))
+  /** The two compared, and the line between them, which an answer chosen can change. */
+  const pair = $derived.by(() => {
+    const [a, b] = [people?.find(person), people?.find(other)]
+    return a && b ? { a, b } : null
+  })
+  const tie = $derived(family && pair ? relate(family, pair.a.id, pair.b.id) : null)
+  /** Everyone on that line, ringed in the tree. */
+  const online = $derived(new Set(pair ? [pair.a.id, pair.b.id, ...(tie?.steps.map((s) => s.id) ?? [])] : []))
   const who = $derived(people && selected !== null ? people.list[selected] : null)
 
   // --- The view: where the tree's origin sits on the screen, and how large it's drawn ---
@@ -111,7 +120,11 @@
     const c = people.charts.find((x) => x.id === chart)
     const q = people.question(question)
     const p = people.find(person)
-    if (c) {
+    if (p && pair) {
+      title = `${pair.a.name} and ${pair.b.name}`
+      members = tie?.members ?? [pair.a.id, pair.b.id]
+      sheet = 'tie'
+    } else if (c) {
       title = c.title
       members = c.people
     } else if (q) {
@@ -126,8 +139,10 @@
       sheet = 'person'
     }
     requestAnimationFrame(() => {
-      if (q) return fit(false)
-      const n = nodeOf(c ? c.focus : p?.id ?? -1)
+      if (q || (pair && tie && tie.members.length < 8)) return fit(false)
+      // A long line between two people opens at its top: whoever they both come from.
+      const highest = pair && tie ? tree?.nodes.filter((x) => tie!.members.includes(x.id)).sort((x, y) => x.y - y.y)[0] : undefined
+      const n = highest ?? nodeOf(c ? c.focus : p?.id ?? -1)
       if (!tree || !n) return
       const s = Math.min((width - 32) / tree.width, (clear() - top - 32) / tree.height)
       if (s >= 0.75) fit(false)
@@ -279,8 +294,9 @@
   }
 
   function openVerse(b: number, c: number, v: number) {
-    const back = { screen: { kind: 'family' as const, chart, question: sheet === 'question' ? asked?.id : question, person: who?.key ?? person }, label: who && sheet === 'person' ? who.name : title }
+    const back: { screen: Extract<import('../nav.svelte').Screen, { kind: 'family' }>; label: string } = { screen: { kind: 'family', chart, question: sheet === 'question' ? asked?.id : question, person: who?.key ?? person }, label: who && sheet === 'person' ? who.name : title }
     if (sheet === 'person' && who) back.screen = { kind: 'family', chart: undefined, question: undefined, person: who.key }
+    else if (sheet !== 'question' && pair) back.screen = { kind: 'family', chart: undefined, question: undefined, person, with: other }
     else if (sheet === 'question') back.screen = { kind: 'family', chart: undefined, question: asked!.id, person: undefined }
     reader.jumpTo(b, c, v, false)
     nav.home()
@@ -350,7 +366,7 @@
         {#each tree.nodes as n, i (`${n.id}-${n.spouse ? i : ''}`)}
           {@const p = people.list[n.id]}
           <div class="slot" style:transform="translate({n.x}px, {n.y}px)" style:width="{n.w}px">
-            <button class="node" class:woman={p.sex === 'F'} class:on={selected === n.id && sheet === 'person'} class:asked={sheet === 'question' && asked?.people.includes(n.id)} onclick={tap(() => choose(n.id))}>{p.name}</button>
+            <button class="node" class:woman={p.sex === 'F'} class:on={selected === n.id && sheet === 'person'} class:asked={(sheet === 'question' && asked?.people.includes(n.id)) || online.has(n.id)} onclick={tap(() => choose(n.id))}>{p.name}</button>
             {#if marked.has(n.id)}<span class="q" aria-hidden="true">?</span>{/if}
             {#if n.up}
               <button class="knob up" aria-label="Show {p.name}’s parents" onclick={tap(() => grow(n, family!.parents[n.id].map((x) => x.id)))}><ChevronUp size={14} strokeWidth={2.8} /></button>
@@ -389,7 +405,7 @@
     <Sheet bind:this={sheetEl} onclose={() => (sheet = null)} dim={false} maxHeight="56vh">
       {#snippet header()}
         <div class="head">
-          <h2>{sheet === 'person' ? who?.name : sheet === 'question' ? asked?.title : 'Different interpretations'}</h2>
+          <h2>{sheet === 'person' ? who?.name : sheet === 'question' ? asked?.title : sheet === 'tie' ? title : 'Different interpretations'}</h2>
           <button class="close pressable" aria-label="Close" onclick={() => sheetEl?.dismiss()}><X size={17} strokeWidth={2.5} /></button>
         </div>
       {/snippet}
@@ -417,6 +433,8 @@
           {:else}
             <p class="quiet">The Bible doesn’t mention any family.</p>
           {/if}
+          {#if pair}<button class="compare pressable" onclick={() => (sheet = 'tie')}><ChevronLeft size={17} strokeWidth={2.4} />{pair.a.name} and {pair.b.name}</button>{/if}
+          <button class="compare pressable" onclick={() => nav.push({ kind: 'people', relate: who!.key })}><Waypoints size={17} strokeWidth={2.1} />How are they related to…</button>
           {#if theirQuestions.length}
             <section>
               <h3>Different interpretations</h3>
@@ -433,6 +451,25 @@
               <VerseList refs={verses} onopen={openVerse} />
             </section>
           {/if}
+        </div>
+      {:else if sheet === 'tie' && pair}
+        <div class="body">
+          {#if tie}
+            <div class="intro">
+              <p class="tie">{tie.text}{#if tie.also}{' '}{tie.also}{/if}</p>
+              {#each tie.notes as n (n)}<p>{n}</p>{/each}
+            </div>
+            <ol class="line">
+              <li><button class="pressable" class:end={true} onclick={() => choose(pair!.a.id)}>{pair.a.name}</button></li>
+              {#each tie.steps as s, i (i)}
+                <li><button class="pressable" class:end={i === tie.steps.length - 1} onclick={() => choose(s.id)}>{people.list[s.id].name}</button><span>{s.how}</span></li>
+              {/each}
+            </ol>
+          {:else}
+            <p class="tie">The Bible doesn’t give a family link between them.</p>
+            {#if pair.a.tribe && pair.a.tribe === pair.b.tribe}<p class="quiet">Both were of the tribe of {pair.a.tribe}.</p>{/if}
+          {/if}
+          <button class="compare pressable" onclick={() => nav.push({ kind: 'people', relate: pair!.a.key })}><Waypoints size={17} strokeWidth={2.1} />Compare {pair.a.name} with someone else</button>
         </div>
       {:else if sheet === 'question' && asked}
         <div class="body">
@@ -529,6 +566,15 @@
   .intro p, .quiet, .about { margin: 0; font: var(--t-subhead); color: var(--label-2); }
   .about { color: var(--label); }
   h3 { margin: 0 4px 6px; font: var(--t-footnote); text-transform: uppercase; letter-spacing: 0.02em; color: var(--tint); }
+  .intro .tie, .tie { margin: 0; font: 600 17px/23px var(--font-ui); color: var(--label); }
+  .compare { align-self: flex-start; display: flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 10px; background: var(--fill-3); color: var(--tint); font: 600 15px/20px var(--font-ui); text-align: left; }
+  .line { margin: 0; padding: 0; list-style: none; }
+  .line li { position: relative; display: flex; align-items: center; gap: 10px; padding: 4px 0 4px 22px; }
+  .line li::before { content: ''; position: absolute; left: 4px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--tint); z-index: 1; }
+  .line li + li::after { content: ''; position: absolute; left: 7.75px; bottom: 50%; height: 100%; width: 1.5px; background: var(--separator-opaque); }
+  .line button { min-height: 32px; font: 500 16px/20px var(--font-ui); color: var(--label); text-align: left; }
+  .line button.end { font-weight: 700; }
+  .line span { flex: 1; min-width: 0; font: var(--t-footnote); color: var(--label-2); }
   .relations { display: flex; flex-direction: column; gap: 14px; }
   .relation > div { display: flex; flex-wrap: wrap; gap: 7px; }
   .person { display: flex; align-items: baseline; gap: 6px; min-height: 34px; padding: 7px 13px; border-radius: 17px; background: var(--fill-3); color: var(--label); font: 500 15px/20px var(--font-ui); }
