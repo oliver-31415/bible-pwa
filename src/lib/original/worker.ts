@@ -13,6 +13,7 @@ import {
   type IndexedLexiconRow,
   type LexiconHit,
 } from './study'
+import { findPhrase, wordKey, written, type Phrase, type Together } from './phrase'
 
 /** Bumped when the data changes: an older copy is replaced the next time it's opened. */
 const VERSION = 1
@@ -20,7 +21,8 @@ const FILE = `/original-${VERSION}.db`
 
 export interface Word { verse: number; n: number; text: string; translit: string; strong: string; morph: string; gloss: string }
 export interface Entry { strong: string; lemma: string; translit: string; gloss: string; definition: string }
-export interface Use { book: number; chapter: number; verse: number; times: number }
+/** A verse a word or phrase is used in, how many times, and (for a phrase) how it's written there. */
+export interface Use { book: number; chapter: number; verse: number; times: number; text?: string }
 
 let db: Database | null = null
 type Sqlite3 = Awaited<ReturnType<typeof sqlite3InitModule>>
@@ -29,6 +31,8 @@ let sqlite3: Sqlite3
 let pool: Pool | null = null
 let indexed = false
 let lexiconIndex: IndexedLexiconRow[] | null = null
+/** Each dictionary word's Strong's numbers, its senses together. */
+let senses: Map<string, string[]> | null = null
 
 const hasOpfs =
   typeof FileSystemFileHandle !== 'undefined' &&
@@ -138,6 +142,7 @@ const api = {
     }
     indexed = false
     lexiconIndex = null
+    senses = null
     return true
   },
 
@@ -352,6 +357,69 @@ const api = {
       `SELECT book, chapter, verse, COUNT(*) AS times FROM words WHERE strong IN (${placeholders}) GROUP BY book, chapter, verse ORDER BY book, chapter, verse`,
       keys,
     ).map((r) => ({ book: Number(r.book), chapter: Number(r.chapter), verse: Number(r.verse), times: Number(r.times) }))
+  },
+
+  /**
+   * Every verse with a phrase's words, in Bible order, for each way of asking how close they have to be, and the
+   * Strong's numbers each of its words goes by.
+   */
+  async phrase(p: Phrase): Promise<{ uses: Record<Together, Use[]>; strongs: string[][] }> {
+    await need()
+    ensureWordsIndex()
+    if (!senses) {
+      senses = new Map()
+      for (const r of all('SELECT strong FROM lexicon ORDER BY strong')) {
+        const strong = String(r.strong)
+        const key = wordKey(strong)
+        const had = senses.get(key)
+        if (had) had.push(strong)
+        else senses.set(key, [strong])
+      }
+    }
+    const numbers = (key: string) => {
+      const k = key.replace('*', '')
+      return senses!.get(k) ?? [k]
+    }
+    const strongs = p.keys.map(numbers)
+    // The verses with every word, from the index alone; only those are read and looked at.
+    const wanted = new Map<string, number>()
+    for (const k of p.keys) wanted.set(k, (wanted.get(k) ?? 0) + 1)
+    let verses: Set<number> | null = null
+    for (const [k, times] of wanted) {
+      const keys = numbers(k)
+      const has = new Set<number>()
+      const rows = db!.selectArrays(
+        `SELECT book, chapter, verse FROM words WHERE strong IN (${keys.map(() => '?').join(',')}) GROUP BY book, chapter, verse HAVING COUNT(*) >= ${times}`,
+        keys,
+      )
+      for (const [b, c, v] of rows) {
+        const at = Number(b) * 1_000_000 + Number(c) * 1000 + Number(v)
+        if (!verses || verses.has(at)) has.add(at)
+      }
+      verses = has
+    }
+    const uses: Record<Together, Use[]> = { order: [], near: [], verse: [] }
+    const read = db!.prepare('SELECT n, text, strong, morph FROM words WHERE book = ? AND chapter = ? AND verse = ? ORDER BY n')
+    try {
+      for (const at of [...verses!].sort((a, b) => a - b)) {
+        const [book, chapter, verse] = [Math.floor(at / 1_000_000), Math.floor(at / 1000) % 1000, at % 1000]
+        read.bind([book, chapter, verse])
+        const words: Pick<Word, 'n' | 'text' | 'strong' | 'morph'>[] = []
+        while (read.step()) {
+          const [n, text, strong, morph] = read.get([])
+          words.push({ n: Number(n), text: String(text ?? ''), strong: String(strong ?? ''), morph: String(morph ?? '') })
+        }
+        read.reset()
+        const found = findPhrase(words, p)
+        for (const how of ['order', 'near', 'verse'] as const) {
+          const hits = found[how]
+          if (hits.length) uses[how].push({ book, chapter, verse, times: hits.length, text: written(words, hits[0]) })
+        }
+      }
+    } finally {
+      read.finalize()
+    }
+    return { uses, strongs }
   },
 }
 

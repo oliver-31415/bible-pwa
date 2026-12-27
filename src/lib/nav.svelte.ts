@@ -18,6 +18,9 @@ export type Screen =
 
 export interface OriginalUsesState {
   strongs: string[]
+  /** A phrase rather than one word, and how close its words have to be. */
+  phrase?: import('./original/phrase').Phrase
+  together?: import('./original/phrase').Together
   lemma: string
   translit: string
   gloss: string

@@ -3,6 +3,8 @@
   // sounds and what it means underneath, in the original's own order (right to left for Hebrew), then the verse in
   // the translation being read. Tapping a word opens it: its dictionary form, grammar, the lexicon's entry, how the
   // BSB translates it, Copy / Add to note, and every verse it's used in (filterable by book and BSB rendering).
+  // Two or more chosen words can be looked up together, as a phrase: every verse where the original has the same words,
+  // in the same order, close together or anywhere in the verse.
   // Also opens directly in word mode (from Search) straight onto the Every-use list with the lexicon entry above it.
   import { onDestroy, onMount, tick } from 'svelte'
   import { fade } from 'svelte/transition'
@@ -27,6 +29,7 @@
     matchesRendering,
     mergeRenderings,
   } from '../original/study'
+  import { closestMarks, phraseOf, withPrepositions, type Phrase, type Together } from '../original/phrase'
   import type { Entry, Use, Word } from '../original/worker'
 
   let { request, onclose }: { request: Extract<SheetRequest, { kind: 'original' }>; onclose: () => void } = $props()
@@ -50,6 +53,8 @@
     text: string
     /** The part of `text` selected, or null when the whole verse is. */
     selected: [number, number] | null
+    /** The chosen words as a phrase to look for, when they're more than one in the original. */
+    phrase: Phrase | null
   }
   interface UsesView {
     strongs: string[]
@@ -58,6 +63,8 @@
     gloss: string
     /** First sense's definition, shown above the list in word mode only. */
     definition?: string
+    /** A phrase rather than one word. */
+    phrase?: Phrase
   }
   type Load =
     | { kind: 'loading' }
@@ -110,6 +117,7 @@
           picked = r.uses.picked
           chosen = true
         }
+        if (r.uses.phrase) return void (await openPhrase(r.uses.phrase, r.uses))
         const glosses = r.uses.strongs.map((k) => built.lexicon[k]?.gloss ?? '').filter(Boolean)
         await openUses(
           { strongs: r.uses.strongs, lemma: r.uses.lemma, translit: r.uses.translit, gloss: r.uses.gloss },
@@ -140,7 +148,7 @@
       const lastChar = line.length - 1 - (line.match(/\s*$/)?.[0].length ?? 0)
       const whole = !range || !line.trim() || (range[0] <= firstChar && range[1] - 1 >= lastChar)
       if (whole || !words.length) {
-        verses.push({ verse: v.verse, words, matched: new Map(), text: line, selected: null })
+        verses.push({ verse: v.verse, words, matched: new Map(), text: line, selected: null, phrase: null })
         continue
       }
       const matched = new Map<number, boolean>()
@@ -149,8 +157,10 @@
         // once in the verse goes to the same occurrence in the original: the second "God" to the second θεός.
         const tags = await original.esv(r.book, r.chapter, v.verse)
         const seen = new Map<string, number>()
+        const missing: [number, number][] = []
         esvWords(v.text).forEach(([a, b], i) => {
           const touched = a < range[1] && b > range[0]
+          if (touched && tags[i + 1]?.length && !tags[i + 1].some((s) => words.some((w) => w.strong === s))) missing.push([a, b])
           for (const strong of tags[i + 1] ?? []) {
             const nth = seen.get(strong) ?? 0
             seen.set(strong, nth + 1)
@@ -160,13 +170,25 @@
             if (w) matched.set(w.n, true)
           }
         })
+        // Tagged with a word this verse hasn't got (another Hebrew "not"): the likely one, by its meaning.
+        for (const [a, b] of missing) {
+          const word = v.text.slice(a, b)
+          if (stopWords.has(word.toLowerCase())) continue
+          for (const n of likely(englishWords(word, a / v.text.length, b / v.text.length), words, lexicon, renderings).keys()) {
+            if (!matched.has(n)) matched.set(n, false)
+          }
+        }
       }
       // Where the tagging is silent, or for other translations, the likely words.
+      const chosenText = v.text.slice(range[0], range[1])
+      let together: Set<number> | null = null
       if (!matched.size) {
-        const english = englishWords(v.text.slice(range[0], range[1]), range[0] / v.text.length, range[1] / v.text.length)
+        const english = englishWords(chosenText, range[0] / v.text.length, range[1] / v.text.length)
         for (const n of likely(english, words, lexicon, renderings).keys()) matched.set(n, false)
+        together = withPrepositions(chosenText, words, matched.keys())
       }
-      verses.push({ verse: v.verse, words, matched, text: line, selected: range })
+      const phrase = phraseOf(words, together ?? new Set(matched.keys()), chosenText)
+      verses.push({ verse: v.verse, words, matched, text: line, selected: range, phrase })
     }
     if (verses.every((v) => !v.words.length)) return { kind: 'unavailable', why: 'The original words for this verse aren’t available.' }
     const morph = await original.morph([...new Set(verses.flatMap((v) => v.words.map((w) => w.morph)))])
@@ -239,6 +261,10 @@
   let askedKeys = new Set<string>()
   /** Rows on the page so far: a common word is in thousands of verses, so more come as the list nears its end. */
   let shown = $state(PAGE * 2)
+  /** A phrase's verses for each way of asking, how it's being asked now, and for each of its words the Strong's numbers and English stems that show where it is in a verse. */
+  let phraseUses = $state.raw<Record<Together, Use[]> | null>(null)
+  let together = $state<Together>('order')
+  let phraseWords: { strongs: Set<string>; stems: Set<string> }[] = []
   /** Filters active on the Every-use list. */
   let bookFilter = $state<number | null>(null)
   let renderingFilter = $state<string | null>(null)
@@ -262,6 +288,9 @@
     useTexts = {}
     useMarks = {}
     askedKeys = new Set()
+    phraseUses = null
+    phraseWords = []
+    together = restore?.together ?? 'order'
     bookFilter = restore?.bookFilter ?? null
     renderingFilter = restore?.renderingFilter ?? null
     allTextsLoaded = false
@@ -270,9 +299,22 @@
     wordFullEntry = false
     wordLongEntry = false
     if (!restore) scroller?.scrollTo({ top: 0 })
-    const list = await original.uses(view.strongs)
-    if (g !== generation || !alive) return
-    useList = list
+    if (view.phrase) {
+      const found = await original.phrase(view.phrase)
+      const strongs = found.strongs.flat()
+      const [lexicon, english] = await Promise.all([original.lexicon(strongs), original.renderings(strongs)])
+      if (g !== generation || !alive) return
+      phraseWords = found.strongs.map((keys) => ({
+        strongs: new Set(keys),
+        stems: englishStems(keys.map((k) => lexicon[k]?.gloss ?? ''), mergeRenderings(english, keys)),
+      }))
+      phraseUses = found.uses
+      useList = found.uses[together]
+    } else {
+      const list = await original.uses(view.strongs)
+      if (g !== generation || !alive) return
+      useList = list
+    }
     if (renderingFilter != null) {
       await loadAllUses(g)
       if (g !== generation || !alive) return
@@ -299,6 +341,41 @@
       e?.gloss ? [e.gloss] : [],
     )
   }
+
+  /** Every verse with the phrase the chosen words make. */
+  function openPhrase(chosen: Phrase, restore?: OriginalUsesState) {
+    // A plain copy: the reactive one can't be sent to the worker.
+    const phrase = $state.snapshot(chosen)
+    return openUses({ strongs: phrase.keys, lemma: phrase.text, translit: '', gloss: '', phrase }, [], [], restore)
+  }
+
+  const togetherLabels: Record<Together, [chip: string, item: string]> = {
+    order: ['As a phrase', 'As a phrase'],
+    near: ['Any order', 'Close together, any order'],
+    verse: ['Same verse', 'Anywhere in the verse'],
+  }
+  function setTogether(how: Together) {
+    if (!phraseUses || how === together) return
+    together = how
+    useList = phraseUses[how]
+    if (bookFilter != null && !useList.some((u) => u.book === bookFilter)) bookFilter = null
+    // The texts already read stay; which of their words are marked depends on how the phrase was asked for.
+    askedKeys = new Set()
+    shown = PAGE * 2
+    scroller?.scrollTo({ top: 0 })
+  }
+  const togetherMenuItems = $derived.by<MenuItem[]>(() => {
+    const found = phraseUses
+    return found
+      ? (['order', 'near', 'verse'] as const).map((how) => ({
+          label: `${togetherLabels[how][1]} · ${found[how].length}`,
+          checked: together === how,
+          run: () => setTogether(how),
+        }))
+      : []
+  })
+  /** Worth asking only when it changes what's found. */
+  const showTogether = $derived(!!phraseUses && phraseUses.verse.length > phraseUses.order.length)
 
   function closeUses() {
     generation++
@@ -355,7 +432,13 @@
         texts[k] = text.replace(/\n/g, ' ')
         if (esv) {
           const tags = await original.esv(u.book, u.chapter, u.verse)
-          marks[k] = esvWords(text).filter((_, i) => tags[i + 1]?.some((s) => strongSet.has(s)))
+          const words = esvWords(text)
+          marks[k] = phraseWords.length
+            ? closestMarks(text, phraseWords.map((p) => words.filter((_, i) => tags[i + 1]?.some((s) => p.strongs.has(s)))), u.times)
+            : words.filter((_, i) => tags[i + 1]?.some((s) => strongSet.has(s)))
+        } else if (phraseWords.length) {
+          const words = [...text.matchAll(/\p{L}+/gu)].map((m): [number, number, string] => [m.index!, m.index! + m[0].length, stem(m[0])])
+          marks[k] = closestMarks(text, phraseWords.map((p) => words.filter((w) => p.stems.has(w[2])).map((w): [number, number] => [w[0], w[1]])), u.times)
         } else {
           marks[k] = [...text.matchAll(/\p{L}+/gu)].filter((m) => stems!.has(stem(m[0]))).map((m) => [m.index!, m.index! + m[0].length])
         }
@@ -458,7 +541,7 @@
     })),
   ])
 
-  const showFilters = $derived(!!uses && !!useList && (perBookAll.size >= 2 || qualifyingRenderings.length >= 2))
+  const showFilters = $derived(!!uses && !!useList && (perBookAll.size >= 2 || qualifyingRenderings.length >= 2 || showTogether))
 
   // The visible rows have their verses read; one marker at the end brings the next rows as it nears the screen.
   $effect(() => {
@@ -488,13 +571,14 @@
 
   const usesSubtitle = $derived.by(() => {
     if (!uses) return ''
-    if (!useList) return uses.gloss
+    const chosen = uses.phrase ? `“${uses.phrase.english}”` : uses.gloss
+    if (!useList) return chosen
     if (isFiltered && !loadingAll && filteredList) {
       const total = useList.length
       const countText = `${filteredList.length} of ${total} ${total === 1 ? 'verse' : 'verses'}`
-      return [uses.gloss, countText].filter(Boolean).join(' · ')
+      return [chosen, countText].filter(Boolean).join(' · ')
     }
-    return [uses.gloss, timesIn(useList)].filter(Boolean).join(' · ')
+    return [chosen, timesIn(useList)].filter(Boolean).join(' · ')
   })
 
   /** Text split around marked ranges, for marking without HTML. */
@@ -518,6 +602,8 @@
         lemma: uses.lemma,
         translit: uses.translit,
         gloss: uses.gloss,
+        phrase: uses.phrase && $state.snapshot(uses.phrase),
+        together: uses.phrase && together,
         bookFilter,
         renderingFilter,
         scrollTop: scroller?.scrollTop ?? 0,
@@ -565,12 +651,20 @@
       <div class="uses-head">
         <button class="back pressable" aria-label={wordMode ? 'Close' : 'Back to the words'} onclick={closeUses}>{#if wordMode}<X size={24} strokeWidth={2.2} />{:else}<ChevronLeft size={26} strokeWidth={2.2} />{/if}</button>
         <div>
-          <h2 id="original-title" dir="ltr"><span style:font-family={font} {lang}>{uses.lemma}</span>{#if uses.translit}{' '}<i>{uses.translit}</i>{/if}</h2>
+          <h2 id="original-title" class:phrase-title={!!uses.phrase} dir={uses.phrase && hebrew ? 'rtl' : 'ltr'}><span style:font-family={font} {lang}>{uses.lemma}</span>{#if uses.translit}{' '}<i>{uses.translit}</i>{/if}</h2>
           <p class="sub">{usesSubtitle}</p>
         </div>
       </div>
       {#if showFilters}
         <div class="filters" role="presentation" onpointerdown={(e) => e.stopPropagation()}>
+          {#if showTogether}
+            <Menu align="left" label="How close together" header="The words come" items={togetherMenuItems}>
+              <span class="chip" class:on={together !== 'order'}>
+                <span>{togetherLabels[together][0]}</span>
+                <ChevronDown size={14} strokeWidth={2.4} />
+              </span>
+            </Menu>
+          {/if}
           {#if perBookAll.size >= 2}
             <Menu align="left" label="Filter by book" items={bookMenuItems}>
               <span class="chip" class:on={bookFilter != null}>
@@ -614,7 +708,7 @@
           {#if renderingFilter}
             No verses where the {t?.abbreviation ?? 'translation'} has “{renderingFilter}”.
           {:else}
-            No verses match this filter.
+            {uses.phrase ? 'No verses have these words as a phrase.' : 'No verses match this filter.'}
           {/if}
         </p>
       {:else if filteredList}
@@ -626,6 +720,7 @@
           {@const k = keyOf(u)}
           <button class="use pressable" onclick={() => openUse(u)}>
             <span class="ref">{reference(u.book, u.chapter, u.verse, u.verse)}{u.times > 1 ? ` · ${u.times} times` : ''}</span>
+            {#if u.text}<span class="use-orig" dir={hebrew ? 'rtl' : 'ltr'} style:font-family={font} {lang}>{u.text}</span>{/if}
             <span class="use-text reading">
               {#if k in useTexts}
                 {#if useTexts[k] == null}<span class="none">Not in this translation.</span>
@@ -661,6 +756,16 @@
             {#if !v.words.length}
               <p class="sub">This verse isn’t in the original text the app has.</p>
             {:else}
+              {#if v.phrase}
+                {@const p = v.phrase}
+                <button class="phrase pressable" onclick={() => openPhrase(p)}>
+                  <TextSearch size={20} strokeWidth={2.2} />
+                  <span>
+                    <span class="phrase-text" dir={hebrew ? 'rtl' : 'ltr'} style:font-family={font} {lang}>{p.text}</span>
+                    <span class="phrase-label">Every use of this phrase</span>
+                  </span>
+                </button>
+              {/if}
               <div class="interlinear" dir={hebrew ? 'rtl' : 'ltr'}>
                 {#each v.words as w (w.n)}
                   {@const on = open === `${v.verse}:${w.n}`}
@@ -711,7 +816,7 @@
                       <p class="morph">Translated in the BSB as {renderings.slice(0, 6).map(([x, n]) => `${x} (${n})`).join(', ')}</p>
                     {/if}
                     {#if w.strong}
-                      <button class="every pressable" onclick={() => showUses(w)}><TextSearch size={18} strokeWidth={2.2} />Every use in the Bible</button>
+                      <button class="every pressable" onclick={() => showUses(w)}><TextSearch size={18} strokeWidth={2.2} />Every use of this word</button>
                     {/if}
                     <div class="card-actions">
                       <button class="quiet pressable" onclick={() => copyWord(w, e)}>Copy</button>
@@ -767,6 +872,28 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
+  .phrase {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 10px 16px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--tint) 16%, transparent);
+    color: var(--ink);
+    text-align: left;
+  }
+  .phrase > span { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: flex-start; }
+  .phrase-text {
+    font-size: 20px;
+    line-height: 30px;
+    color: var(--label);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .phrase-label { font: 600 14px/19px var(--font-ui); }
   .english { margin: 0 4px; font: var(--t-subhead); color: var(--label-2); }
   .english b { color: var(--label); font-weight: 600; }
   .abbr { font: 600 11px/1 var(--font-ui); margin-left: 4px; }
@@ -831,6 +958,16 @@
   .uses-head { display: flex; align-items: flex-start; padding: 0 20px 8px 4px; }
   .uses-head h2 { padding: 4px 0 0; }
   .uses-head h2 i { font: italic 400 17px/1 var(--font-ui); color: var(--label-2); }
+  .uses-head > div { min-width: 0; }
+  .phrase-title {
+    width: fit-content;
+    max-width: 100%;
+    line-height: 34px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
   .back { display: grid; place-items: center; width: 40px; height: 44px; color: var(--tint); flex: none; }
   .filters {
     display: flex;
@@ -885,6 +1022,7 @@
     contain-intrinsic-size: auto 92px;
   }
   .ref { font: 600 13px/18px var(--font-ui); color: var(--label-2); }
+  .use-orig { align-self: flex-start; font-size: 18px; line-height: 27px; color: var(--label); }
   .use-text {
     font-size: 16px;
     line-height: 1.45;
