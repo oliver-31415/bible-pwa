@@ -155,18 +155,49 @@ export function findPhrase(words: Token[], p: Phrase): Record<Together, number[]
   return { order, near, verse }
 }
 
+/**
+ * What to look for when `chosen` words are picked in the original itself: a phrase, or when only one of them says
+ * something ("of the Lord"), that word.
+ */
+export function lookUp(words: Word[], chosen: ReadonlySet<number>): { phrase?: Phrase; word?: Word } {
+  const here = words.filter((w) => chosen.has(w.n))
+  const phrase = phraseOf(words, chosen, meaning(here))
+  if (phrase) return { phrase }
+  const known = here.filter((w) => w.strong)
+  return { word: known.find((w) => !small(w) && !never(w)) ?? known.find((w) => !never(w)) ?? known[0] }
+}
+
+/** What words say one after another, from their meanings in this verse. */
+export function meaning(words: Word[]): string {
+  return words
+    .filter((w) => w.strong !== 'H0853')
+    .map((w) => w.gloss.replace(/<\./g, '').replace(/[[\]<>]/g, '').trim())
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 /** Words of a verse as written, from the first of `at` to the last; a long stretch between two of them is left out. */
 export function written(words: Pick<Token, 'text'>[], at: number[]): string {
-  let out = ''
-  at.forEach((i, k) => {
+  return joined(shownWords(at).map((i) => ({ n: i, text: words[i].text })))
+}
+
+/** The indexes `written` shows. */
+export function shownWords(at: number[]): number[] {
+  return at.flatMap((i, k) => {
     const from = k ? at[k - 1] + 1 : i
-    const skip = i - from > 3
-    for (let j = skip ? i : from; j <= i; j++) {
-      if (out) out += skip ? ' … ' : out.endsWith('־') ? '' : ' '
-      out += words[j].text
-    }
+    return i - from > 3 ? [i] : Array.from({ length: i - from + 1 }, (_, j) => from + j)
   })
-  return out.replace(/־$/, '')
+}
+
+/** Words side by side, by their numbers in the verse: a jump in those is shown as one. */
+export function joined(line: { n: number; text: string }[]): string {
+  return line.map((w, k) => (k ? gap(line[k - 1], w) : '') + w.text).join('').replace(/־$/, '')
+}
+
+/** What stands between a word and the next one shown. */
+export function gap(before: { n: number; text: string }, after: { n: number }): string {
+  return after.n - before.n > 1 ? ' … ' : before.text.endsWith('־') ? '' : ' '
 }
 
 /**

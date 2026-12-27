@@ -4,11 +4,12 @@
   // the translation being read. Tapping a word opens it: its dictionary form, grammar, the lexicon's entry, how the
   // BSB translates it, Copy / Add to note, and every verse it's used in (filterable by book and BSB rendering).
   // Two or more chosen words can be looked up together, as a phrase: every verse where the original has the same words,
-  // in the same order, close together or anywhere in the verse.
+  // in the same order, close together or anywhere in the verse. Pressing and holding on the original itself, here or in
+  // a list's verses, chooses words there to look up or copy.
   // Also opens directly in word mode (from Search) straight onto the Every-use list with the lexicon entry above it.
-  import { onDestroy, onMount, tick } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { ChevronDown, ChevronLeft, X, TextSearch } from '@lucide/svelte'
+  import { ChevronDown, ChevronLeft, Copy, X, TextSearch } from '@lucide/svelte'
   import Sheet from '../ui/Sheet.svelte'
   import Menu, { type MenuItem } from '../ui/Menu.svelte'
   import { db } from '../db/client.svelte'
@@ -29,7 +30,8 @@
     matchesRendering,
     mergeRenderings,
   } from '../original/study'
-  import { closestMarks, phraseOf, withPrepositions, type Phrase, type Together } from '../original/phrase'
+  import { closestMarks, gap, joined, lookUp, meaning, phraseOf, withPrepositions, type Phrase, type Together } from '../original/phrase'
+  import { holdToChoose } from '../original/hold'
   import type { Entry, Use, Word } from '../original/worker'
 
   let { request, onclose }: { request: Extract<SheetRequest, { kind: 'original' }>; onclose: () => void } = $props()
@@ -65,6 +67,8 @@
     definition?: string
     /** A phrase rather than one word. */
     phrase?: Phrase
+    /** The list this one was opened from, by choosing words in one of its verses. */
+    from?: OriginalUsesState
   }
   type Load =
     | { kind: 'loading' }
@@ -120,7 +124,7 @@
         if (r.uses.phrase) return void (await openPhrase(r.uses.phrase, r.uses))
         const glosses = r.uses.strongs.map((k) => built.lexicon[k]?.gloss ?? '').filter(Boolean)
         await openUses(
-          { strongs: r.uses.strongs, lemma: r.uses.lemma, translit: r.uses.translit, gloss: r.uses.gloss },
+          { strongs: r.uses.strongs, lemma: r.uses.lemma, translit: r.uses.translit, gloss: r.uses.gloss, from: r.uses.from },
           mergeRenderings(built.renderings, r.uses.strongs),
           glosses,
           r.uses,
@@ -223,6 +227,68 @@
     else if (above > 0) scroller.scrollBy({ top: -above - 12, behavior: 'smooth' })
   }
 
+  // --- words of the original chosen by pressing and holding ---
+
+  /** Words `anchor` to `to` of `line`: a verse's, or the part of it a list shows. */
+  interface Held { book: number; chapter: number; verse: number; line: { n: number; text: string }[]; anchor: number; to: number }
+  let held = $state.raw<Held | null>(null)
+  const heldFrom = $derived(held ? Math.min(held.anchor, held.to) : -1)
+  const heldTo = $derived(held ? Math.max(held.anchor, held.to) : -2)
+  const heldWords = $derived(held ? held.line.slice(heldFrom, heldTo + 1) : [])
+  const isHeld = (u: { book?: number; chapter?: number; verse: number }, i: number) =>
+    !!held && held.verse === u.verse && held.chapter === u.chapter && held.book === u.book && i >= heldFrom && i <= heldTo
+  /** The whole verse the held words are from, for what they mean and what to look for. */
+  let heldVerse = $state.raw<{ key: string; words: Word[] } | null>(null)
+  $effect(() => {
+    const h = held
+    if (!h) return
+    const key = keyOf(h)
+    if (untrack(() => heldVerse)?.key === key) return
+    original.words(h.book, h.chapter, [h.verse]).then((by) => {
+      if (alive && held && keyOf(held) === key) heldVerse = { key, words: by[h.verse] ?? [] }
+    }, () => {})
+  })
+  const heldFound = $derived.by(() => {
+    if (!held || heldVerse?.key !== keyOf(held)) return null
+    const numbers = new Set(heldWords.map((w) => w.n))
+    return { meaning: meaning(heldVerse.words.filter((w) => numbers.has(w.n))), ...lookUp(heldVerse.words, numbers) }
+  })
+  const verseLine = (v: VerseOriginal) => v.words.map((w) => ({ n: w.n, text: w.text }))
+
+  /** A tap on word `i` with words held: taken in if it's outside, let go if it's at an end, or the new end. */
+  function tapHeld(i: number) {
+    if (!held) return
+    if (i < heldFrom || i > heldTo) held = { ...held, anchor: Math.min(heldFrom, i), to: Math.max(heldTo, i) }
+    else if (heldFrom === heldTo) held = null
+    else if (i === heldFrom) held = { ...held, anchor: i + 1, to: heldTo }
+    else held = { ...held, anchor: heldFrom, to: i === heldTo ? i - 1 : i }
+  }
+
+  async function copyHeld() {
+    try {
+      await navigator.clipboard.writeText(joined(heldWords))
+      nav.say('Copied')
+    } catch {
+      nav.say('Couldn’t copy')
+    }
+  }
+
+  async function usesOfHeld() {
+    const found = heldFound
+    if (!found) return
+    const from = uses ? listState() : undefined
+    if (found.phrase) return void openPhrase(found.phrase, undefined, from)
+    if (!found.word) return
+    const strongs = [found.word.strong]
+    const [lexicon, renderings] = await Promise.all([original.lexicon(strongs), original.renderings(strongs)])
+    const e = lexicon[strongs[0]]
+    if (alive) openUses(
+      { strongs, lemma: e?.lemma || found.word.text, translit: (e?.translit || found.word.translit).replace(/\./g, ''), gloss: e?.gloss || '', from },
+      mergeRenderings(renderings, strongs),
+      e?.gloss ? [e.gloss] : [],
+    )
+  }
+
   const language = (v: VerseOriginal) => (!hebrew ? 'Greek' : isAramaic(v.words) ? 'Aramaic' : 'Hebrew')
   const selecting = $derived(load.kind === 'ready' && load.verses.some((v) => v.selected))
 
@@ -282,6 +348,7 @@
   ) {
     const g = ++generation
     uses = view
+    held = null
     useRenderings = renderings
     useGlosses = glosses
     useList = null
@@ -343,10 +410,10 @@
   }
 
   /** Every verse with the phrase the chosen words make. */
-  function openPhrase(chosen: Phrase, restore?: OriginalUsesState) {
+  function openPhrase(chosen: Phrase, restore?: OriginalUsesState, from = restore?.from) {
     // A plain copy: the reactive one can't be sent to the worker.
     const phrase = $state.snapshot(chosen)
-    return openUses({ strongs: phrase.keys, lemma: phrase.text, translit: '', gloss: '', phrase }, [], [], restore)
+    return openUses({ strongs: phrase.keys, lemma: phrase.text, translit: '', gloss: '', phrase, from }, [], [], restore)
   }
 
   const togetherLabels: Record<Together, [chip: string, item: string]> = {
@@ -377,8 +444,20 @@
   /** Worth asking only when it changes what's found. */
   const showTogether = $derived(!!phraseUses && phraseUses.verse.length > phraseUses.order.length)
 
+  /** A list left for another, as it was. */
+  async function reopen(s: OriginalUsesState) {
+    if (s.phrase) return openPhrase(s.phrase, s)
+    const [lexicon, renderings] = await Promise.all([original.lexicon(s.strongs), original.renderings(s.strongs)])
+    if (!alive) return
+    const glosses = s.strongs.map((k) => lexicon[k]?.gloss ?? '').filter(Boolean)
+    return openUses({ strongs: s.strongs, lemma: s.lemma, translit: s.translit, gloss: s.gloss, from: s.from }, mergeRenderings(renderings, s.strongs), glosses, s)
+  }
+
   function closeUses() {
     generation++
+    held = null
+    const from = uses?.from
+    if (from) return void reopen($state.snapshot(from) as OriginalUsesState)
     if (wordMode) {
       if (sheet) sheet.dismiss()
       else onclose()
@@ -595,23 +674,29 @@
     return out
   }
 
+  /** The list as it is now, to come back to. */
+  function listState(): OriginalUsesState | undefined {
+    return uses
+      ? {
+          strongs: uses.strongs,
+          lemma: uses.lemma,
+          translit: uses.translit,
+          gloss: uses.gloss,
+          phrase: uses.phrase && $state.snapshot(uses.phrase),
+          together: uses.phrase && together,
+          from: uses.from && ($state.snapshot(uses.from) as OriginalUsesState),
+          bookFilter,
+          renderingFilter,
+          scrollTop: scroller?.scrollTop ?? 0,
+          shown,
+          picked: wordMode ? undefined : open,
+        }
+      : undefined
+  }
+
   function openUse(u: Use) {
-    if (uses) {
-      const state: OriginalUsesState = {
-        strongs: uses.strongs,
-        lemma: uses.lemma,
-        translit: uses.translit,
-        gloss: uses.gloss,
-        phrase: uses.phrase && $state.snapshot(uses.phrase),
-        together: uses.phrase && together,
-        bookFilter,
-        renderingFilter,
-        scrollTop: scroller?.scrollTop ?? 0,
-        shown,
-        picked: wordMode ? undefined : open,
-      }
-      nav.trail = [...nav.trail, { ...r, uses: state }]
-    }
+    const state = listState()
+    if (state) nav.trail = [...nav.trail, { ...r, uses: state }]
     reader.jumpTo(u.book, u.chapter, u.verse, false)
     if (nav.stack.length > 1) nav.home()
     else if (sheet) sheet.dismiss()
@@ -685,7 +770,7 @@
       {/if}
     {:else if !wordMode && r.book != null && r.chapter != null && r.span}
       <h2 id="original-title">Original text</h2>
-      <p class="sub head-sub">{reference(r.book, r.chapter, r.span.startVerse, r.span.endVerse)} · tap a word for more</p>
+      <p class="sub head-sub">{reference(r.book, r.chapter, r.span.startVerse, r.span.endVerse)} · tap or hold a word</p>
     {:else}
       <h2 id="original-title">Original text</h2>
     {/if}
@@ -720,7 +805,12 @@
           {@const k = keyOf(u)}
           <button class="use pressable" onclick={() => openUse(u)}>
             <span class="ref">{reference(u.book, u.chapter, u.verse, u.verse)}{u.times > 1 ? ` · ${u.times} times` : ''}</span>
-            {#if u.text}<span class="use-orig" dir={hebrew ? 'rtl' : 'ltr'} style:font-family={font} {lang}>{u.text}</span>{/if}
+            {#if u.line}
+              {@const line = u.line}
+              <span class="use-orig" dir={hebrew ? 'rtl' : 'ltr'} style:font-family={font} {lang}
+                use:holdToChoose={{ choose: (anchor, to) => (held = { book: u.book, chapter: u.chapter, verse: u.verse, line, anchor, to }) }}
+              >{#each line as w, i (w.n)}{#if i}<span class:held={isHeld(u, i) && isHeld(u, i - 1)}>{gap(line[i - 1], w)}</span>{/if}<span data-w={i} class:held={isHeld(u, i)}>{w.text}</span>{/each}</span>
+            {/if}
             <span class="use-text reading">
               {#if k in useTexts}
                 {#if useTexts[k] == null}<span class="none">Not in this translation.</span>
@@ -766,10 +856,12 @@
                   </span>
                 </button>
               {/if}
-              <div class="interlinear" dir={hebrew ? 'rtl' : 'ltr'}>
-                {#each v.words as w (w.n)}
-                  {@const on = open === `${v.verse}:${w.n}`}
-                  <button class="cell" class:on class:matched={v.matched.has(w.n)} aria-pressed={on} onclick={() => tapWord(v.verse, w.n)}>
+              {@const at = { book: r.book!, chapter: r.chapter!, verse: v.verse }}
+              {@const holding = !!held && held.verse === v.verse}
+              <div class="interlinear" dir={hebrew ? 'rtl' : 'ltr'} use:holdToChoose={{ choose: (anchor, to) => (held = { ...at, line: verseLine(v), anchor, to }) }}>
+                {#each v.words as w, i (w.n)}
+                  {@const on = held ? isHeld(at, i) : open === `${v.verse}:${w.n}`}
+                  <button class="cell" class:on class:matched={!held && v.matched.has(w.n)} data-w={i} aria-pressed={on} onclick={() => (holding ? tapHeld(i) : tapWord(v.verse, w.n))}>
                     <span class="orig" style:font-family={font} {lang}>{w.text}</span>
                     <span class="tl" dir="ltr">{w.translit}</span>
                     <span class="gl" dir="ltr">{plainGloss(w.gloss)}</span>
@@ -793,7 +885,7 @@
                 {#key open}
                   <div class="card" in:fade={{ duration: 200, delay: 40 }}>
                     <div class="card-head">
-                      <p class="word" dir="ltr"><span style:font-family={font} {lang}>{w.text}</span> <i>{w.translit}</i></p>
+                      <p class="word" dir="ltr" data-w="0" use:holdToChoose={{ choose: () => { const i = v.words.indexOf(w); held = { book: r.book!, chapter: r.chapter!, verse: v.verse, line: verseLine(v), anchor: i, to: i } } }}><span style:font-family={font} {lang}>{w.text}</span> <i>{w.translit}</i></p>
                       <button class="close pressable" aria-label="Close" onclick={() => { picked = null; chosen = true }}><X size={20} strokeWidth={2.2} /></button>
                     </div>
                     <p class="gloss">{plainGloss(w.gloss)}</p>
@@ -829,6 +921,17 @@
           </section>
         {/each}
       {/if}
+    </div>
+  {/if}
+  {#if held}
+    <div class="held-bar" transition:fade={{ duration: 140 }}>
+      <button class="bar-icon pressable" aria-label="Clear selection" onclick={() => (held = null)}><X size={21} strokeWidth={2.2} /></button>
+      <div class="held-text">
+        <span class="held-orig" dir={hebrew ? 'rtl' : 'ltr'} style:font-family={font} {lang}>{joined(heldWords)}</span>
+        <span class="held-gloss">{heldFound?.meaning ?? ''}&nbsp;</span>
+      </div>
+      <button class="bar-icon pressable" aria-label="Copy" onclick={copyHeld}><Copy size={19} strokeWidth={2.2} /></button>
+      <button class="held-uses pressable" disabled={!heldFound} onclick={usesOfHeld}>Every use</button>
     </div>
   {/if}
 </Sheet>
@@ -1022,6 +1125,30 @@
     contain-intrinsic-size: auto 92px;
   }
   .ref { font: 600 13px/18px var(--font-ui); color: var(--label-2); }
+  /* Held rather than selected by iOS, whose own loupe and menu would come up instead. */
+  .interlinear, .use-orig, .word { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .use-orig .held { background: var(--tint-fill); color: #fff; }
+  .use-orig [data-w].held { border-radius: 3px; }
+  .held-bar {
+    position: sticky;
+    bottom: 12px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin: 0 12px 12px;
+    padding: 8px 12px 8px 4px;
+    border-radius: 26px;
+    background: var(--bg-sheet);
+    box-shadow: 0 0 0 0.5px var(--separator), 0 6px 24px rgb(0 0 0 / 0.22);
+  }
+  :global([data-theme='dark']) .held-bar { background: var(--cell); }
+  .bar-icon { display: grid; place-items: center; width: 40px; height: 44px; flex: none; color: var(--label-2); }
+  .held-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+  .held-orig, .held-gloss { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .held-orig { font-size: 19px; line-height: 27px; }
+  .held-gloss { font: 400 13px/17px var(--font-ui); color: var(--label-2); }
+  .held-uses { flex: none; padding: 9px 15px; border-radius: 999px; background: var(--tint-fill); color: #fff; font: 600 15px/20px var(--font-ui); }
   .use-orig { align-self: flex-start; font-size: 18px; line-height: 27px; color: var(--label); }
   .use-text {
     font-size: 16px;

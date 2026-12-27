@@ -13,7 +13,7 @@ import {
   type IndexedLexiconRow,
   type LexiconHit,
 } from './study'
-import { findPhrase, wordKey, written, type Phrase, type Together } from './phrase'
+import { findPhrase, shownWords, wordKey, type Phrase, type Together } from './phrase'
 
 /** Bumped when the data changes: an older copy is replaced the next time it's opened. */
 const VERSION = 1
@@ -21,8 +21,8 @@ const FILE = `/original-${VERSION}.db`
 
 export interface Word { verse: number; n: number; text: string; translit: string; strong: string; morph: string; gloss: string }
 export interface Entry { strong: string; lemma: string; translit: string; gloss: string; definition: string }
-/** A verse a word or phrase is used in, how many times, and (for a phrase) how it's written there. */
-export interface Use { book: number; chapter: number; verse: number; times: number; text?: string }
+/** A verse a word or phrase is used in, how many times, and (for a phrase) its words as written there, by number. */
+export interface Use { book: number; chapter: number; verse: number; times: number; line?: { n: number; text: string }[] }
 
 let db: Database | null = null
 type Sqlite3 = Awaited<ReturnType<typeof sqlite3InitModule>>
@@ -413,7 +413,7 @@ const api = {
         const found = findPhrase(words, p)
         for (const how of ['order', 'near', 'verse'] as const) {
           const hits = found[how]
-          if (hits.length) uses[how].push({ book, chapter, verse, times: hits.length, text: written(words, hits[0]) })
+          if (hits.length) uses[how].push({ book, chapter, verse, times: hits.length, line: shownWords(hits[0]).map((i) => ({ n: words[i].n, text: words[i].text })) })
         }
       }
     } finally {

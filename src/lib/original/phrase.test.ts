@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { closestMarks, findPhrase, phraseOf, withPrepositions, wordKey, written } from './phrase'
+import { closestMarks, findPhrase, lookUp, phraseOf, withPrepositions, wordKey, written } from './phrase'
 import type { Word } from './worker'
 // Strong's numbers and grammar codes of real verses, with what a separate implementation found in them. The Android
 // app is tested against the same file.
@@ -38,6 +38,14 @@ describe('phrases in the original', () => {
     const v = [word(1, 'ἐν', 'G1722', 'PREP', 'in'), word(2, 'τῷ', 'G3588', 'T-DSM', 'the'), word(3, 'α', 'G0001', 'N-DSM', 'house'), word(4, 'ἐν', 'G1722', 'PREP', 'in'), word(5, 'β', 'G0002', 'N-DSM', 'town')]
     expect([...withPrepositions('in the house', v, [3])].sort()).toEqual([1, 3])
     expect([...withPrepositions('the house', v, [3])]).toEqual([3])
+  })
+
+  it('looks up words chosen in the original: a phrase, or the one that says something', () => {
+    const v = [word(1, 'α', 'G0001', 'N-DSN', 'work'), word(2, 'τοῦ', 'G3588', 'T-GSM', 'of the'), word(3, 'β', 'G0002', 'N-GSM', '[the] miller')]
+    expect(lookUp(v, new Set([1, 2, 3])).phrase).toMatchObject({ keys: ['G0001', 'G0002'], english: 'work of the the miller' })
+    expect(lookUp(v, new Set([2, 3])).word?.n).toBe(3)
+    expect(lookUp(v, new Set([2])).word?.n).toBe(2)
+    expect(lookUp(v, new Set())).toEqual({ word: undefined })
   })
 
   it('writes the words out, leaving out a long stretch between them', () => {
